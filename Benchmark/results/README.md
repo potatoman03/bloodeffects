@@ -12,7 +12,11 @@ The test was a ten-minute 4K30 timeline of five reordered two-minute sections. T
 | Frames | 18,000 | 18,000 |
 | Stored AAC packets | 28,126 | 28,126 |
 
-The [timing and footprint record](after-effects/run.json) shows 171.63 seconds saved, or 39.6% less time. Peak measured footprint fell by 91.8%. Decimal GB here means 1,000,000,000 bytes. Blood reads the saved composition, then encodes from the source. [Opening the composition](after-effects/import.json) took 4.86 seconds. [The source had zero resident pages](after-effects/storage.json) just before the Blood job. That observation only covers input media on the Blood run.
+The [timing and footprint record](after-effects/run.json) shows 171.63 seconds saved, or 39.6% less time. Peak measured footprint fell by 91.8%. Decimal GB here means 1,000,000,000 bytes. Blood reads the saved composition, then encodes from the source. [Opening the composition](after-effects/import.json) took 4.86 seconds. Both [Adobe](after-effects/adobe-storage.json) and [Blood](after-effects/storage.json) used a newly written copy of the same input. The file hashes matched and both had zero of 109,416 pages resident immediately before launch. This cold-source check leaves application and operating system caches alone.
+
+[![Process footprint measured across each export](after-effects/memory.svg)](after-effects/memory.csv)
+
+The [per-second data](after-effects/memory.csv) gives the largest sampled process footprint in each elapsed second. An empty cell means the job had ended. The Adobe measurement includes [aerender and aerendercore](after-effects/adobe-metadata.json). The render core ran outside the launcher's ordinary child process tree. A measurement of the launcher alone would miss nearly all the memory. Rebuild the chart with [plot_memory.py](../plot_memory.py).
 
 The [Blood process sample](after-effects/render.json) includes dedicated Media Encoder audio sessions and their descendants. Sampling can miss short-lived allocations, double-count shared pages and omit external services. System-wide memory and GPU usage were outside this measurement.
 

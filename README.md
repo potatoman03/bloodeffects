@@ -6,6 +6,8 @@ Blood Encoder is an experimental macOS exporter for After Effects and Premiere P
 
 [Build from source](#build-from-source) · [Export a project](#export-a-project) · [Inspect the measurements](Benchmark/results/) · [Recreate the test](Benchmark/)
 
+[![After Effects peaked at 34.0 GB and Blood Match at 2.8 GB on one 4K cuts-only export.](Benchmark/results/after-effects/memory.svg)](Benchmark/results/after-effects/memory.csv)
+
 ## What the measurements mean
 
 We used a synthetic 3840 × 2160, 30 fps, 8-bit Rec.709 timeline with five reordered two-minute clips on an Apple M5 Pro. Each comparison uses the same edit and source within that pair. The Premiere and After Effects jobs used different input encodes and output bitrates.

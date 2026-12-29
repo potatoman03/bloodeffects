@@ -1,0 +1,23 @@
+{
+  "initial": {
+    "bytes": 1792660818,
+    "page_size": 16384,
+    "pages": 109416,
+    "resident_pages": 0
+  },
+  "after_export": {
+    "bytes": 1792660818,
+    "page_size": 16384,
+    "pages": 109416,
+    "resident_pages": 108871
+  },
+  "after_sha256": {
+    "bytes": 1792660818,
+    "page_size": 16384,
+    "pages": 109416,
+    "resident_pages": 109416
+  },
+  "input_sha256": "da8103122bdefa9cf282ed8e8c176cd6cedfefd52fa7427005924e27245854ca",
+  "mode": "Adobe aerender",
+  "copy": "New inode, regular reads and writes with F_NOCACHE, then fsync. No clone."
+}
