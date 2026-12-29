@@ -1,0 +1,393 @@
+#!/opt/homebrew/bin/python3 -I
+"""Render a saved Premiere sequence through the native Blood H.264 exporter.
+
+Uses the local Adobe Media Encoder 2027 application in a private profile.
+No upload, shared queue, plug-in replacement or project write is needed.
+"""
+from __future__ import annotations
+from pathlib import Path
+from fractions import Fraction
+import argparse, ctypes as C, gzip, json, os, re, runpy, secrets, signal, stat
+import subprocess as sp, sys, tempfile, time, xml.etree.ElementTree as ET
+
+TOOLS=Path(__file__).resolve().parent
+sound=runpy.run_path(str(TOOLS/'blood-sound'))
+preset=runpy.run_path(str(TOOLS/'render-preset'))
+BUNDLE=sound['BUNDLE']
+PROBE=sound['PROBE']
+check=sound['check']
+snap=sound['snapshot']
+note=sound['note']
+stopping=False
+
+def request_stop(*_):
+    global stopping
+    stopping=True
+def active():
+    if stopping:raise InterruptedError('Cancelled.')
+def sequences(src):
+    check(src.suffix.lower()=='.prproj' and src.is_file(),'Choose a saved Premiere project.')
+    with gzip.open(src,'rb') as f:xml=f.read(128*1024*1024+1)
+    check(len(xml)<=128*1024*1024 and b'<!' not in xml and b'\0' not in xml,
+          'Unsupported project encoding or a project larger than 128 MiB. Export from Premiere directly.')
+    tree=ET.fromstring(xml)
+    check(tree.tag=='PremiereData','Expected Premiere project data.')
+    records=[]
+    for e in tree.findall('Sequence'):
+        uid=e.get('ObjectUID','').lower()
+        check(re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',uid),'Invalid sequence identifier.')
+        name=(e.findtext('Name') or '').strip()
+        check(name and len(name)<4096,'Name the sequence and save the project.')
+        records.append(dict(name=name,id=uid))
+    check(0<len(records)<=4096 and len({e['id'] for e in records})==len(records),
+          'Expected unique sequences in the saved Premiere project.')
+    return records
+
+def choose(items,selected):
+    if selected is None:
+        check(len(items)==1,'Choose a sequence with --sequence. Use --list for names and identifiers.')
+        return items[0]
+    found=[e for e in items if e['id']==selected.lower() or e['name']==selected]
+    check(len(found)==1,'Choose a unique sequence name or its identifier from --list.')
+    return found[0]
+
+def module():
+    name=preset['FORMAT']+'.bundle'
+    # A packaged copy is part of the signed desktop app. The other
+    # location supports a local source rebuild without changing MediaCore.
+    for folder in (TOOLS.parent/'Exporters',TOOLS.parent.parent/'Native/dist'):
+        p=folder/name
+        if p.is_dir() and not p.is_symlink():
+            sp.run(['/usr/bin/codesign','--verify','--deep','--strict',p],
+                   stdout=sp.DEVNULL,stderr=sp.PIPE,check=True,timeout=20)
+            return p
+    raise ValueError('This build has no Blood Render H.264 exporter. Use the complete app.')
+
+def setup(job,dst,args,src,selected,audio_only=False):
+    profile=job/'profile'
+    for folder in ['Library/Preferences','Library/Caches','Library/Application Support','Documents']:
+        (profile/folder).mkdir(parents=True)
+    common=profile/'Library/Application Support/Adobe/Common/Plug-ins/7.0/MediaCore'
+    common.mkdir(parents=True)
+    bundle=module()
+    def copy(flags):
+        return sp.run(['/bin/cp',flags,bundle,common],check=False,stderr=sp.PIPE,timeout=30).returncode
+    if copy('-cR'):
+        check(not (common/bundle.name).exists() and not copy('-R'),'Could not stage the native exporter.')
+    v=preset['preset'](job/'Video.epr',args.mode,args.mbps,args.audio,not args.no_xmp)
+    audio=args.audio=='adobe'
+    aac=sound['preset'](job,320) if audio else ''
+    paths=dict(input=str(src),id=selected['id'],profile=str(profile),video=str(dst/'movie.mp4'),
+        sound=str(dst/'stereo.aac'),preset=str(v),aac=str(aac),format=preset['FORMAT'],
+        mode='retryAudio' if audio_only else args.mode,stereo=audio,audioOnly=audio_only,events=str(job/'events'),stop=str(job/'cancel'),token=secrets.token_hex(16))
+    script=job/'Render.jsx'
+    source=(TOOLS/'render-session.jsx').read_text()
+    check(source.count('__BLOOD_PATHS__')==1,'Missing Media Encoder session script.')
+    script.write_text(source.replace('__BLOOD_PATHS__',json.dumps(paths,ensure_ascii=True)))
+    return paths,script
+
+# Native Mach physical footprint for this one AME instance and descendants.
+# External system processes and any already-running editors are excluded.
+lib=C.CDLL('/usr/lib/libproc.dylib',use_errno=True)
+lib.proc_pid_rusage.argtypes=[C.c_int,C.c_int,C.c_void_p]
+lib.proc_listchildpids.argtypes=[C.c_int,C.c_void_p,C.c_int]
+def memory(pid):
+    todo=[pid];seen=set();total=0
+    while todo and len(seen)<512:
+        current=todo.pop()
+        if current in seen:continue
+        seen.add(current)
+        info=(C.c_uint64*64)()
+        if lib.proc_pid_rusage(current,4,info):continue
+        total+=info[9]
+        children=(C.c_int*128)()
+        count=lib.proc_listchildpids(current,children,C.sizeof(children))
+        todo.extend(k for k in children[:max(0,min(count,128))] if k>0)
+    return total
+
+class FrameReadFailure(ValueError):
+    """Premiere could not decode a requested frame reliably."""
+
+def verdict(lines,stereo):
+    active()
+    errors=[s[6:] for s in lines if s.startswith('ERROR ')]
+    check(not errors,errors[0] if errors else '')
+    reports=[json.loads(s[7:]) for s in lines if s.startswith('REPORT ')]
+    # An importer can try to fill in black on a read error. Never accept
+    # that as a successful export or describe it as an unsupported effect.
+    for report in reports:
+        if not isinstance(report,dict):continue
+        message=str(report.get('error',''))
+        if re.search(r'frame substitution|inserting black for frame',message,re.I):
+            index=re.search(r'frame number\s+(\d{1,10})\b',message,re.I)
+            when=' at source frame '+index[1] if index else ''
+            raise FrameReadFailure('Premiere reported a substituted picture'+when+'. No movie was saved. Check the original footage, close other encodes and retry.')
+    check('FAILED' not in lines and 'STOP' not in lines and 'START' in lines,'Media Encoder stopped before the export finished.')
+    results=[s.split()[1] for s in lines if re.fullmatch(r'OK [0-9]+',s)]
+    check(len(results)==1 and len(reports)==1+stereo and all(isinstance(q,dict) and q.get('error')=='' and q.get('summary') for q in reports),
+          'Media Encoder did not confirm the export. Check the sequence and local media.')
+    return int(results[0])/1000
+
+def export_detail(job):
+    """Only display a short native message from this instance's private log."""
+    try:
+        with (job/'err.log').open('rb') as f:
+            f.seek(0,os.SEEK_END)
+            f.seek(max(0,f.tell()-2**20))
+            buf=f.read(2**20)
+        for row in reversed(buf.splitlines()):
+            found=re.fullmatch(rb'\[Blood Render\] problem=([\x20-\x7e]{1,384})',row)
+            if found and b'/' not in found[1] and b'\\' not in found[1]:
+                return found[1].decode()
+    except OSError:pass
+    return None
+
+def launch(job,cfg,script,timeout):
+    events=Path(cfg['events']);stop=Path(cfg['stop'])
+    # The owned process is matched by its private script on entry and
+    # checked again before any signal. Avoid repeated system-wide listings
+    # of unrelated processes while an export is running.
+    marker='--console es.processFile '+str(script)
+    def locate():
+        hits=[item for item in sound['running']() if item[1].endswith(marker)]
+        return hits[0] if len(hits)==1 else None
+    command=['/usr/bin/open','-n','-g','-j','--stdout',str(job/'out.log'),'--stderr',str(job/'err.log'),
+             '--env','BLOOD_RENDER_SESSION='+cfg['token'],'--env','HOME='+cfg['profile'],
+             '--env','CFFIXED_USER_HOME='+cfg['profile'],'-a',BUNDLE,'--args','--console','es.processFile',script]
+    active()
+    check(not sound['running'](),'Finish the current queue and quit Media Encoder before starting a Premiere export.')
+    note('Premiere • Opening the saved sequence in Media Encoder…')
+    owned=None;peak=0;last=-1;lines=[];started=time.monotonic()
+    timed=False;end=None;poll=0;lastread=0
+    try:
+        sp.run(command,check=True,stdin=sp.DEVNULL,timeout=30,stdout=sp.DEVNULL,stderr=sp.PIPE)
+        while True:
+            now=time.monotonic()
+            if now>=poll:
+                current=owned
+                if owned:
+                    try:os.kill(owned[0],0)
+                    except ProcessLookupError:current=None
+                else:current=locate()
+                if current:
+                    if owned is None:owned=current
+                    check(owned==current,'The private Media Encoder process changed.')
+                elif owned or events.exists():break
+                elif now>started+40:raise ValueError('Media Encoder did not launch. Check its installation and sign-in.')
+                poll=now+(.4 if owned else .08)
+            if owned:peak=max(peak,memory(owned[0]))
+            if now>=lastread:
+                lastread=now+.18
+                if events.is_file():
+                    check(events.stat().st_size<2*1024**2,'Too many status messages from Media Encoder.')
+                    lines=events.read_text(encoding='utf-8-sig',errors='replace').splitlines()
+                    if 'START' in lines and last<0:
+                        last=0
+                        if cfg.get('audioOnly'):note('Premiere • Checking the mix in an independent audio session…')
+                        else:note('Premiere • Rendering video and mixing the timeline…' if cfg['stereo'] else 'Premiere • Rendering the sequence…')
+                    for line in lines:
+                        if re.fullmatch('PROGRESS [0-9]{1,2}',line):
+                            percent=int(line.split()[1])
+                            if last<percent:
+                                last=percent
+                                note('Premiere • '+str(percent)+'% rendered')
+                if now-started>timeout or (now-started>100 and 'OPEN' not in lines):timed=True
+                if (stopping or timed) and end is None:
+                    stop.touch(exist_ok=True);end=now+20
+                if end is not None and now>end:break
+            time.sleep(.03)
+    finally:
+        # Stop only this command's process, never the editor or another
+        # user's queue. Prefer the ordinary stopBatch event on cancellation.
+        current=locate()
+        if current and (owned is None or owned==current):
+            try:os.kill(current[0],signal.SIGTERM)
+            except ProcessLookupError:pass
+            for _ in range(40):
+                if current!=locate():break
+                time.sleep(.1)
+    total=time.monotonic()-started
+    active()
+    check(not timed,'The private Media Encoder session timed out.')
+    check(owned is not None and events.is_file(),'No response from Media Encoder. Check the installation and license.')
+    lines=events.read_text(encoding='utf-8-sig').splitlines()
+    try:batch=verdict(lines,cfg['stereo'] and not cfg.get('audioOnly'))
+    except FrameReadFailure:raise
+    except ValueError as exc:
+        if 'FAILED' in lines or 'No completed movie' in str(exc):
+            reason=export_detail(job)
+            if reason:raise ValueError(reason) from exc
+            if cfg['mode']=='reuse':
+                raise ValueError('Reuse needs one compatible H.264 file and independent cuts. Choose Match cuts to encode new pictures or Render with effects for edits.') from exc
+            if cfg['mode'] in ('fast','match'):
+                raise ValueError('The cuts-only export failed. Use Render with effects for transitions, titles, color adjustments or unsupported media. Check available space and media links.') from exc
+        raise
+    selected=cfg["mode"]
+    if selected=="auto":
+        # Informational only. The movie, reports, and the sequence timebase
+        # are validated independently of this diagnostic.
+        selected="unknown"
+        try:
+            with (job/"err.log").open("rb") as f:
+                for row in f:
+                    if row.strip()==b"[Blood Render] selected=match":selected="match"
+                    if row.strip()==b"[Blood Render] selected=render":selected="render"
+        except OSError:pass
+        if selected=="render":note("Premiere • Rendered the sequence through Premiere.")
+        if selected=="match":note("Premiere • Used Match for the verified cuts.")
+    return dict(batchSeconds=batch,launchToCloseSeconds=round(total,4),adobeTreePeakBytes=peak,selectedVideo=selected)
+
+def inspect_video(path,kind,rate):
+    rows=json.loads(sp.check_output([PROBE,'-v','error','-f','mov','-enable_drefs','0','-protocol_whitelist','file',
+          '-show_entries','stream=codec_name,codec_type,nb_frames,start_pts,duration_ts,time_base,width,height,avg_frame_rate,channels,sample_rate,pix_fmt,color_space,color_transfer,color_primaries,color_range,bit_rate',
+          '-of','json',path],stdin=sp.DEVNULL,timeout=120))['streams']
+    check(len(rows)==(1 if kind=='silent' else 2),'The export has an unexpected track count.')
+    v=rows[0];n=int(v['nb_frames']);hz=Fraction(v['avg_frame_rate'])
+    check(v['codec_name']=='h264' and v['pix_fmt']=='yuv420p' and v['start_pts']==0 and 1<=n<=100000000 and
+          1<=hz<=120 and n/hz==Fraction(v['time_base'])*int(v['duration_ts']),'Invalid video length or timing.')
+    check(v.get('color_space')=='bt709' and v.get('color_range')=='tv' and
+          all(v.get(k)=='bt709' for k in ('color_transfer','color_primaries')),
+          'The export has unexpected color tags.')
+    if kind!='silent':
+        a=rows[1]
+        check(a['codec_name']=='aac' and a['channels'] in (1,2) and a['start_pts']==0 and
+              int(a['sample_rate'])==48000 and abs(Fraction(a['time_base'])*int(a['duration_ts'])-n/hz)<=Fraction(1,1000),
+              'The audio and video presentations disagree.')
+        if kind=='adobe':
+            samples=int(n*48000/hz+Fraction(1,2))
+            check(a['channels']==2 and int(a['nb_frames'])==(samples+1023)//1024+1,'The Adobe AAC track ended early.')
+    return dict(frames=n,fps=str(hz),width=v['width'],height=v['height'],videoBps=int(v.get('bit_rate',0)),
+                seconds=float(n/hz),requestedMbps=rate)
+
+def mix_has_signal(file,samples,adts=True):
+    """Check the actual decoded presentation. Ignore AAC priming and tail padding."""
+    active()
+    lead=1024 if adts else 0
+    filters=('atrim=start_sample=%d:end_sample=%d,'%(lead,samples+lead)+
+             'astats=measure_overall=Peak_level+Number_of_samples+Number_of_NaNs+Number_of_Infs:measure_perchannel=none')
+    media=runpy.run_path(str(TOOLS/'join-aac'))
+    if adts:
+        with media['private'](file) as track:
+            return scan_track(track,['-f','aac','-protocol_whitelist','pipe','-i','pipe:0'],filters,samples)
+    return scan_track(sp.DEVNULL,['-f','mov','-enable_drefs','0','-protocol_whitelist','file','-i',file],filters,samples)
+
+def scan_track(track,options,filters,samples):
+    result=sp.run([sound['FFMPEG'],'-nostdin','-hide_banner','-nostats','-xerror','-v','info',*options,
+                   '-map','0:a:0','-vn','-sn','-dn','-af',filters,'-f','null','-'],
+                  stdin=track,stdout=sp.DEVNULL,stderr=sp.PIPE,timeout=max(60,10+samples//48000))
+    active()
+    check(result.returncode==0,'Cannot decode the complete timeline mix.')
+    def value(name):
+        pattern=r'^\[Parsed_astats_\d+ @ [^\]]+\]\s+'+name+r':\s*(\S+)\s*$'
+        hits=re.findall(pattern,result.stderr.decode('utf-8','replace'),re.M)
+        check(len(hits)==1,'Could not verify the decoded audio. Check the FFmpeg installation.')
+        return float(hits[0])
+    peak=value('Peak level dB')
+    check(value('Number of samples')==samples and value('Number of NaNs')==0 and value('Number of Infs')==0 and
+          peak<float('inf'),'The decoded soundtrack is incomplete or invalid.')
+    return peak!=float('-inf')
+
+def verified_mix(sound_file,stage,args,project,selected,original,samples,metrics,started):
+    if mix_has_signal(sound_file,samples):
+        metrics['mixCheck']='signal'
+        return sound_file
+    note('Premiere • Adobe returned silence. Retrying just the audio…')
+    check(snap(project)==original,'The project changed before the sound check. Save it and start again.')
+    retry=stage/'retry'
+    retry.mkdir(mode=0o700)
+    with tempfile.TemporaryDirectory(prefix='BloodMix-') as work:
+        job=Path(work).resolve()
+        cfg,script=setup(job,retry,args,project,selected,audio_only=True)
+        remaining=args.timeout-(time.monotonic()-started)
+        check(remaining>0,'Audio verification timed out.')
+        trial=launch(job,cfg,script,remaining)
+        check(snap(project)==original,'The project changed during the sound check. Save it and start again.')
+        metrics['audioRetrySeconds']=trial['launchToCloseSeconds']
+        metrics['adobeTreePeakBytes']=max(metrics['adobeTreePeakBytes'],trial['adobeTreePeakBytes'])
+        recovered=Path(cfg['sound'])
+        check(mix_has_signal(recovered,samples),
+              'Adobe returned silence twice. Check the timeline mix and media, or choose Video only for a silent export.')
+        metrics['mixCheck']='recovered'
+        note('Premiere • Recovered the stereo mix without rendering video again.')
+        return recovered
+
+def export(args,project,selected,original):
+    check(sound['PROGRAM'].is_file() and PROBE.is_file() and sound['FFMPEG'].is_file(),
+          'Install Adobe Media Encoder 2027 and Homebrew FFmpeg 8.')
+    check(not sound['running'](),'Quit Media Encoder after its current queue finishes.')
+    out=args.output.expanduser().absolute()
+    check(out.suffix.lower()=='.mp4' and out.parent.is_dir() and not os.path.lexists(out),
+          'Choose an unused .mp4 name in a local output folder.')
+    out=out.parent.resolve()/out.name
+    check(not any(k in str(project)+str(out) for k in '\r\n\0'),'Use paths without newlines.')
+    started=time.monotonic()
+    with tempfile.TemporaryDirectory(prefix='BloodRender-') as tmp, \
+         tempfile.TemporaryDirectory(prefix='.blood-render-',dir=out.parent) as private:
+        job=Path(tmp).resolve()
+        stage=Path(private).resolve()
+        config,script=setup(job,stage,args,project,selected)
+        check(snap(project)==original,'The project changed while it was being opened.')
+        active()
+        metrics=launch(job,config,script,args.timeout)
+        video=Path(config['video'])
+        check(not video.is_symlink() and video.is_file() and video.stat().st_nlink==1,
+              'Media Encoder returned no completed movie.')
+        active()
+        t=time.monotonic()
+        if config['stereo']:
+            note('Premiere • Checking the Adobe stereo mix…')
+            picture=inspect_video(video,'silent',args.mbps)
+            samples=int(picture['frames']*48000/Fraction(picture['fps'])+Fraction(1,2))
+            mix=verified_mix(Path(config['sound']),stage,args,project,selected,original,samples,metrics,started)
+            metrics['audioCheckSeconds']=round(time.monotonic()-t,4)
+            t=time.monotonic()
+            note('Premiere • Attaching the Adobe stereo mix…')
+            media=runpy.run_path(str(TOOLS/'join-aac'))
+            metrics['assembly']=media['attach'](video,mix,samples,stop=active)
+        metrics['assemblySeconds']=round(time.monotonic()-t,4)
+        info=inspect_video(video,args.audio,args.mbps)
+        if args.audio=='local':
+            samples=int(info['frames']*48000/Fraction(info['fps'])+Fraction(1,2))
+            check(mix_has_signal(video,samples,False),'Premiere returned silence. Check the mix or choose Video only.')
+            metrics['mixCheck']='signal'
+        check(snap(project)==original,'The project changed during the render. Save it and start again.')
+        if config['stereo']:check(metrics['assembly']['frames']==info['frames'],'Video timing changed during assembly.')
+        active()
+        try:sound['publish'](video,out)
+        except FileExistsError:
+            raise ValueError('A file appeared at the destination. Choose a different output name.')
+    metrics.update(info)
+    metrics.update(totalSeconds=round(time.monotonic()-started,4),mode=args.mode,audio=args.audio,output=str(out))
+    note('Premiere result %s %s %d'%(metrics['selectedVideo'],metrics.get('mixCheck','silent'),info['frames']))
+    note('Premiere peak '+str(metrics['adobeTreePeakBytes']))
+    note('Completed '+str(info['frames'])+' frames.')
+    print(json.dumps(metrics,ensure_ascii=False))
+    return metrics
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('project',type=Path)
+    p.add_argument('output',type=Path,nargs='?')
+    p.add_argument('--mode',choices=preset['MODES'],default='auto',help='auto selects Match on verified cuts and Render for effects. fast, match and reuse require eligible source cuts.')
+    p.add_argument('--audio',choices=['adobe','local','silent'],default='adobe')
+    p.add_argument('--mbps',type=int,default=76)
+    p.add_argument('--sequence',help='Unique root sequence name or ID')
+    p.add_argument('--list',action='store_true',help='Read sequence identifiers without launching Adobe')
+    p.add_argument('--timeout',type=int,default=43200,help='Session deadline in seconds')
+    p.add_argument('--no-xmp',action='store_true',help='Disable embedding of Adobe metadata')
+    a=p.parse_args()
+    check(1<=a.mbps<=250 and a.timeout>0,'Use 1–250 Mbps and a positive timeout.')
+    source=a.project.expanduser().resolve(strict=True)
+    original=snap(source);items=sequences(source)
+    if a.list:
+        check(not a.output,'Omit the output when listing sequences.')
+        print(json.dumps(items,ensure_ascii=False));return
+    check(a.output,'Supply a new .mp4 file, or use --list.')
+    export(a,source,choose(items,a.sequence),original)
+
+if __name__=='__main__':
+    for sig in (signal.SIGINT,signal.SIGTERM):signal.signal(sig,request_stop)
+    try:main()
+    except (ValueError,OSError,ET.ParseError,sp.SubprocessError,UnicodeError,KeyError,TypeError,EOFError,OverflowError,ZeroDivisionError) as error:
+        note(str(error) if str(error) else 'The Premiere render could not finish.')
+        sys.exit(1)

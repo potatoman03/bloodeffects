@@ -1,0 +1,19 @@
+[package]
+name = "blood_menu"
+version = "0.1.6"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+after-effects-sys = "=0.4.0"
+libc = "0.2"
+
+[build-dependencies]
+pipl = "=0.1.1"
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"

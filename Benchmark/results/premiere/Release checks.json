@@ -1,0 +1,68 @@
+{
+  "build": "0.10.0",
+  "testedIn": "Adobe Media Encoder 27.0.1 and local Premiere SDK test harness. New Premiere menu and optional UXP install pending a normal editor restart.",
+  "signedBundleAndAppAgreed": true,
+  "rebuiltWithSDK": true,
+  "rebuiltWithIncludedNativeBundle": true,
+  "suites": [
+    "commands",
+    "handoff",
+    "marked",
+    "cli",
+    "mix",
+    "multi",
+    "ui",
+    "codec",
+    "verifier",
+    "comparisons",
+    "front",
+    "pixels",
+    "native",
+    "legacy"
+  ],
+  "blockedTasks": [
+    "reject",
+    "cancel",
+    "missing",
+    "change",
+    "race",
+    "insufficient color tags for reuse",
+    "middle of a dependent GOP"
+  ],
+  "silentMixRecovery": {
+    "extraVideoPasses": 0,
+    "matchedVideoFrames": 600,
+    "matchingAACPackets": 939
+  },
+  "confirmedPresets": [
+    {
+      "preset": "Blood Render Local 76.epr",
+      "frames": 600,
+      "videoBps": 63523276,
+      "audioBps": 320004
+    },
+    {
+      "preset": "Blood Render Local 15.epr",
+      "frames": 600,
+      "videoBps": 14364020,
+      "audioBps": 192002
+    },
+    {
+      "preset": "Blood Fast Cuts Local 76.epr",
+      "frames": 600,
+      "videoBps": 79649090,
+      "audioBps": 320004
+    },
+    {
+      "preset": "Blood Fast Cuts Local 15.epr",
+      "frames": 600,
+      "videoBps": 13253553,
+      "audioBps": 192002
+    }
+  ],
+  "commandsChecked": 11,
+  "directCommands": 7,
+  "presetFiles": 14,
+  "swiftLaunchChecks": 360,
+  "testedAppleDifferenceKernels": "Scalar and vector implementations agreed on 600 identical frames and 600 differently encoded frames."
+}

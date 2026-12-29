@@ -1,0 +1,275 @@
+namespace selective
+
+priv extern service Movie {
+    fn inspect(path: std.ffi.CStr, mbps: u64) -> i32 = "rv_inspect"
+    fn open(src: std.ffi.CStr, dst: std.ffi.CStr, mbps: u64) -> u64 = "rv_open"
+    fn sync_before(frame: u64) -> u64 = "rv_before"
+    fn sync_after(frame: u64) -> u64 = "rv_after"
+    fn delay() -> i32 = "rv_delay"
+    fn begin(stop: u64) -> i32 = "rv_begin"
+    fn feed(stop: u64, action: u64, clip: std.ffi.CStr) -> i32 = "rv_feed"
+    fn end() -> i32 = "rv_end"
+    fn finish() -> i32 = "rv_finish"
+    fn close() = "rv_close"
+}
+
+priv struct Change {
+    first: u64
+    stop: u64
+    action: u64
+    path: str
+}
+
+@derive(Copy)
+priv struct Step {
+    until: u64
+    action: u64
+    source: u64
+}
+
+// 0 copies the compressed packet. 1 encodes the unmodified frame before
+// the next IDR. 6 and 7 start and drain the codec pair for a group of edits.
+priv fn plan(changes: [Change], starts: [u64], ends: [u64], total: u64) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    let cursor: u64 = 0
+    let tail: u64 = 0
+    for i in 0..changes.len() {
+        let start = starts[i]
+        if i == 0 || start >= tail {
+            if i > 0 {
+                if cursor < tail { steps.push(Step { until: tail, action: 1, source: i }) }
+                steps.push(Step { until: tail, action: 7, source: i })
+                cursor = tail
+            }
+            if cursor < start { steps.push(Step { until: start, action: 0, source: i }) }
+            steps.push(Step { until: start, action: 6, source: i })
+            if start < changes[i].first {
+                // Decode the prefix to warm up references, preserve original packets.
+                steps.push(Step { until: changes[i].first, action: 0, source: i })
+            }
+        } else if cursor < changes[i].first {
+            steps.push(Step { until: changes[i].first, action: 1, source: i })
+        }
+        steps.push(Step { until: changes[i].stop, action: changes[i].action, source: i })
+        cursor = changes[i].stop
+        tail = ends[i]
+    }
+    if changes.len() > 0 {
+        if cursor < tail { steps.push(Step { until: tail, action: 1, source: 0 }) }
+        steps.push(Step { until: tail, action: 7, source: 0 })
+    }
+    if tail < total { steps.push(Step { until: total, action: 0, source: 0 }) }
+    steps
+}
+
+// Action 8 asks to retain an insert's compressed pictures. Only collapse
+// an entire isolated codec group. A warm-up, a dependent tail or a second
+// change in this group requires the usual decode and encode path.
+priv fn isolate(steps: Vec<Step>) -> Vec<Step> {
+    let out = Vec.new<Step>()
+    let i: u64 = 0
+    while i < steps.len() {
+        if steps[i].action == 6 && i+2 < steps.len() &&
+           steps[i+1].action == 8 && steps[i+2].action == 7 &&
+           steps[i+1].until == steps[i+2].until {
+            out.push(steps[i+1])
+            i += 3
+        } else {
+            let one = steps[i]
+            if one.action == 8 {
+                out.push(Step { until: one.until, action: 5, source: one.source })
+            } else {
+                out.push(one)
+            }
+            i += 1
+        }
+    }
+    out
+}
+
+// With B-pictures, an earlier picture can depend on a later change.
+// Rebuild every touched independent group in display order. Keep a change
+// to the same GOP inside the open decoder and disable packet-only inserts.
+priv fn reordered_plan(raw: Vec<Step>) -> Vec<Step> {
+    let next = Vec.new<Step>()
+    let drawing = false
+    for step in raw {
+        if step.action == 6 { drawing = true }
+        if step.action == 7 { drawing = false }
+        let action = if step.action == 0 && drawing { 1 }
+            else if step.action == 8 { 5 }
+            else { step.action }
+        next.push(Step { until: step.until, action, source: step.source })
+    }
+    next
+}
+
+priv fn change(t: str) -> Option<Change> {
+    let first_colon = t.find(":") ?? t.len()
+    if first_colon >= t.len() { return .None }
+    let second = t.find_from(":",first_colon+1) ?? t.len()
+    if second >= t.len() { return .None }
+    let first = std.num.parse_u64(t[0..first_colon]) ?? std.u64.MAX
+    let stop = std.num.parse_u64(t[first_colon+1..second]) ?? std.u64.MAX
+    if first >= stop || stop == std.u64.MAX { return .None }
+    let name = t[second+1..t.len()]
+    let action: u64 = if name == "mono" { 2 } else if name == "mirror" { 3 }
+        else if name == "matte" { 4 } else if name.starts_with("file=") && name.len() > 5 { 5 }
+        else if name.starts_with("keep=") && name.len() > 5 { 8 }
+        else { return .None }
+    let path = if action == 5 || action == 8 { name[5..name.len()].clone() } else { "" }
+    .Some(Change { first, stop, action, path })
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { Movie, std.sys.Stdio, std.mem.Arena } fails { std.Malformed } {
+    if (args.len() == 2 || args.len() == 3) && args[0] == "info" {
+        let rate: u64 = if args.len() == 3 { std.num.parse_u64(args[2]) ?? 0 } else { 0 }
+        if args.len() == 3 && (rate == 0 || rate > 250) {
+            std.sys.Stdio.eprintln("Use 1 through 250 Mbps to test an encoding rate.")
+            return 2
+        }
+        let master = std.ffi.CStr.from_str(args[1])?
+        defer Movie.close()
+        if Movie.inspect(master, rate) != 0 { return 1 }
+        return 0
+    }
+    if args.len() < 4 || args.len() > 4099 {
+        std.sys.Stdio.eprintln("       blood-revise info MASTER.mp4 [MBPS]")
+        std.sys.Stdio.eprintln("Usage: blood-revise MASTER.mp4 NEW.mp4 MBPS START:END:mono [START:END:mirror | START:END:matte | START:END:file=CLIP.mov | START:END:keep=INSERT.mp4 ...]")
+        return 2
+    }
+    let mbps = std.num.parse_u64(args[2]) ?? 0
+    if mbps == 0 || mbps > 250 || !args[1].ends_with(".mp4") {
+        std.sys.Stdio.eprintln("Use a new .mp4 file and a bitrate from 1 through 250 Mbps.")
+        return 2
+    }
+    let changes: Vec<Change> = []
+    let last: u64 = 0
+    for i in 3..args.len() {
+        let .Some(item) = change(args[i]) else {
+            std.sys.Stdio.eprintln("Invalid revision. Frame numbers start at zero and exclude the end frame.")
+            return 2
+        }
+        if item.first < last {
+            std.sys.Stdio.eprintln("List changes in timeline order without overlaps.")
+            return 2
+        }
+        last = item.stop
+        changes.push(move item)
+    }
+    let input = std.ffi.CStr.from_str(args[0])?
+    let output = std.ffi.CStr.from_str(args[1])?
+    let total = Movie.open(input, output, mbps)
+    defer Movie.close()
+    if total == 0 { return 1 }
+    if last > total {
+        std.sys.Stdio.eprintln("Change extends beyond the $total frames in the master.")
+        return 2
+    }
+    let starts: Vec<u64> = []
+    let ends: Vec<u64> = []
+    for i in 0..changes.len() {
+        starts.push(Movie.sync_before(changes[i].first))
+        ends.push(Movie.sync_after(changes[i].stop))
+    }
+    let raw = plan(changes.view_of(), starts.view_of(), ends.view_of(), total)
+    let steps = if Movie.delay() > 0 { reordered_plan(raw) } else { isolate(raw) }
+    for i in 0..steps.len() {
+        let step = steps[i]
+        if step.action == 6 {
+            let end = i + 1
+            while end < steps.len() && steps[end].action != 7 { end += 1 }
+            if end == steps.len() || Movie.begin(steps[end].until) != 0 { return 1 }
+        } else if step.action == 7 {
+            if Movie.end() != 0 { return 1 }
+        } else {
+            let path = std.ffi.CStr.from_str(changes[step.source].path)?
+            if Movie.feed(step.until, step.action, path) != 0 { return 1 }
+        }
+    }
+    if Movie.finish() != 0 { return 1 }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Movie } {
+        provide { std.mem.Arena } {
+            run(std.os.args()) ?? 2
+        }
+    }
+}
+
+test "parse frame edits and paths with colons" {
+    assert change("00:12:mono").is_some()
+    assert change("6:6:matte").is_none()
+    assert change("-1:2:mono").is_none()
+    assert change("0:3:unknown").is_none()
+    assert change("0:12:file=").is_none()
+    let .Some(file) = change("84:92:file=/x/y z:1.mov") else { assert false; return }
+    assert file.action == 5 && file.path == "/x/y z:1.mov"
+}
+
+test "two changes in a GOP share one decode and one encoder drain" {
+    let edits = [
+        Change { first: 21, stop: 31, action: 2, path: "" },
+        Change { first: 38, stop: 50, action: 4, path: "" }
+    ]
+    let steps = plan(edits, [0, 0], [60, 60], 18000)
+    assert steps.len() == 8
+    assert steps[0].action == 6
+    assert steps[1].action == 0 && steps[1].until == 21
+    assert steps[2].action == 2 && steps[2].until == 31
+    assert steps[3].action == 1 && steps[3].until == 38
+    assert steps[4].action == 4 && steps[4].until == 50
+    assert steps[5].action == 1 && steps[5].until == 60
+    assert steps[6].action == 7
+    assert steps[7].action == 0 && steps[7].until == 18000
+}
+
+test "an exact end at a keyframe never re-encodes the next GOP" {
+    let edits = [
+        Change { first: 60, stop: 120, action: 5, path: "grade.mov" },
+        Change { first: 188, stop: 232, action: 3, path: "" }
+    ]
+    let steps = plan(edits, [60, 180], [120, 240], 240)
+    assert steps.len() == 10
+    assert steps[0].action == 0 && steps[0].until == 60
+    assert steps[1].action == 6 && steps[2].action == 5 && steps[3].action == 7
+    assert steps[4].action == 0 && steps[4].until == 180
+    assert steps[5].action == 6 && steps[6].until == 188
+    assert steps[7].action == 3 && steps[8].action == 1 && steps[9].action == 7
+}
+
+test "only an independent replacement can keep its encoded packets" {
+    let .Some(one) = change("60:120:keep=/shots/new:take.mp4") else { assert false; return }
+    assert one.path == "/shots/new:take.mp4" && one.action == 8
+    assert change("10:20:keep=").is_none()
+    let changes = [one]
+    let direct = isolate(plan(changes, [60], [120], 180))
+    assert direct.len() == 3
+    assert direct[0].action == 0 && direct[0].until == 60
+    assert direct[1].action == 8 && direct[1].until == 120
+    assert direct[2].action == 0 && direct[2].until == 180
+    let tail = isolate(plan(changes, [60], [180], 180))
+    assert tail.len() == 5
+    assert tail[2].action == 5 && tail[3].action == 1 && tail[4].action == 7
+    let prefix = isolate(plan(changes, [0], [120], 180))
+    assert prefix.len() == 5 && prefix[1].action == 0 && prefix[2].action == 5
+}
+
+test "B pictures require the earlier dependencies in each affected group" {
+    let edits = [
+        Change { first: 71, stop: 79, action: 3, path: "" },
+        Change { first: 96, stop: 98, action: 8, path: "clip.mp4" },
+        Change { first: 171, stop: 228, action: 8, path: "next.mp4" }
+    ]
+    let s = reordered_plan(plan(edits,[57,57,171],[114,114,228],285))
+    assert s.len() == 13
+    assert s[0].action == 0 && s[0].until == 57
+    assert s[1].action == 6 && s[2].action == 1 && s[2].until == 71
+    assert s[3].action == 3 && s[4].action == 1 && s[5].action == 5
+    assert s[6].action == 1 && s[7].action == 7 && s[7].until == 114
+    assert s[8].action == 0 && s[8].until == 171
+    assert s[9].action == 6 && s[10].action == 5 && s[11].action == 7
+    assert s[12].action == 0 && s[12].until == 285
+}

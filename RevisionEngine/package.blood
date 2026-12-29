@@ -1,0 +1,16 @@
+Package {
+    name: "selective"
+    version: "0.2.0"
+    entry: "selective.main"
+    caps: [.Stdio, .Env]
+    ffi: Ffi {
+        symbols: ["rv_*"]
+        macos: Link {
+            c_sources: ["native/revise.c"]
+            include_dirs: ["build/headers"]
+            libs: ["avcodec", "avformat", "avutil", "swscale"]
+            frameworks: ["CoreFoundation", "CoreVideo"]
+            ld_flags: ["-L/opt/homebrew/lib"]
+        }
+    }
+}

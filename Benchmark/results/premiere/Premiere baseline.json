@@ -1,0 +1,9 @@
+{
+  "beforeBytes": 3410042816,
+  "peakBytes": 8364863576,
+  "riseBytes": 4954820760,
+  "elapsedSeconds": 258.689346075058,
+  "firstPlayableSeconds": 253.01166105270386,
+  "scope": "Premiere desktop control from the export action to the final playable write. The wait to confirm no later replacement is excluded. The peak includes the open editor and its monitored children. Blood measurements cover the Adobe export session and its children, excluding an already-open Premiere editor, external services and the desktop shell. The two footprints measure different scopes.",
+  "outputFileSHA256": "6ce355a807cddfc39c23cbe0fa5f00ed9e76563826784d8f82dc335c329a3608"
+}

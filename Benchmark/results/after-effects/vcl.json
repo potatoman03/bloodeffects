@@ -1,0 +1,24 @@
+{
+  "n": 18000,
+  "first": {
+    "profile": "Main",
+    "has_b_frames": 2,
+    "level": 51,
+    "time_base": "1/30000",
+    "extradata_hash": "SHA256:e0a538e338815df93e63088c9fe9163188f1ec40c40f9344ddb956dc4987cb37"
+  },
+  "second": {
+    "profile": "Main",
+    "has_b_frames": 2,
+    "level": 51,
+    "time_base": "1/15360",
+    "extradata_hash": "SHA256:e0a538e338815df93e63088c9fe9163188f1ec40c40f9344ddb956dc4987cb37"
+  },
+  "first_digest": "23ee2815cbfa8621d0300ffe1184cc9fb28e28b3afa58d55b823fe60d4f51e1b",
+  "second_digest": "23ee2815cbfa8621d0300ffe1184cc9fb28e28b3afa58d55b823fe60d4f51e1b",
+  "same_times": 18000,
+  "same_picture": 18000,
+  "same_keys": 18000,
+  "same_aux": 17684,
+  "differing": []
+}

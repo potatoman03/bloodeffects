@@ -1,0 +1,73 @@
+#!/opt/homebrew/bin/python3
+"""One optional Media Encoder session for a native host's final stereo mix.
+
+The video track was already encoded by the native module. Only a private,
+uncompressed soundtrack is passed to Media Encoder. An exclusive publish
+by the parent protects both the requested name and incomplete frames.
+"""
+from pathlib import Path
+from fractions import Fraction
+import os,runpy,signal,stat,subprocess as sp,sys,tempfile,wave,json,re
+tool=runpy.run_path(str(Path(__file__).resolve().with_name('blood-sound')))
+check=tool['check']
+snap=tool['snapshot']
+ff=tool['FFMPEG']
+probe=tool['PROBE']
+
+def verify(p,n,hz):
+    streams=json.loads(sp.check_output([probe,'-v','error','-f','mov','-enable_drefs','0',
+        '-protocol_whitelist','file','-show_entries','stream=codec_name,nb_frames,start_pts,duration_ts,time_base,channels,sample_rate',
+        '-of','json',p],stdin=sp.DEVNULL,timeout=60))['streams']
+    check(len(streams)==2,'The MP4 must contain exactly one picture and one sound track.')
+    v,a=streams
+    check(v['codec_name']=='h264' and int(v['nb_frames'])==n and int(v['start_pts'])==0 and
+        Fraction(v['time_base'])*int(v['duration_ts'])==n/hz,'Picture timing changed during sound delivery.')
+    expected=int(n*48000/hz+Fraction(1,2))
+    check(a['codec_name']=='aac' and int(a['sample_rate'])==48000 and a['channels']==2 and
+          int(a['start_pts'])==0 and int(a['nb_frames'])==(expected+1023)//1024+1 and
+          abs(int(a['duration_ts'])-expected)<=1,'Unexpected AAC presentation.')
+
+def exported():
+    check(len(sys.argv)==7,'Expected a private host export.')
+    folder=Path(sys.argv[1])
+    check(folder.is_absolute() and not folder.is_symlink() and re.fullmatch(r'\.blood-export\.[A-Za-z0-9]{6}',folder.name),
+        'Expected a private export directory.')
+    st=folder.lstat()
+    check(stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and st.st_mode&0o077==0,
+          'The export directory must be private.')
+    rate,n,fps,scale,samples=map(int,sys.argv[2:])
+    check(rate in (192,320) and 1<=n<=100000000 and 1<=fps<=2147483647 and 1<=scale<=10000000,'Invalid sound rate.')
+    hz=Fraction(fps,scale)
+    check(1<=hz<=120 and 0<samples<=(2**32-128)//8 and samples==int(48000*n/hz+Fraction(1,2)),'The host mix length is inconsistent.')
+    check(ff.is_file() and probe.is_file() and tool['PROGRAM'].is_file(),'Media Encoder 2027 and FFmpeg 8 are required.')
+    check(not tool['running'](),'Quit Media Encoder before selecting Adobe AAC.')
+    video=folder/'video.mp4'
+    sound=folder/'mix.s32'
+    output=folder/'joined.mp4'
+    check(not os.path.lexists(output) and not video.is_symlink() and not sound.is_symlink(),'Use new private assets.')
+    original=[snap(p) for p in (video,sound)]
+    check(original[1][2]==samples*8 and original[0][2]>0,'The mix ended early.')
+    with tempfile.TemporaryDirectory(prefix='BloodSound-') as scratch:
+        root=Path(scratch).resolve()
+        mix=root/'Timeline.wav'
+        with sound.open('rb') as rd,wave.open(str(mix),'wb') as wr:
+            wr.setnchannels(2);wr.setsampwidth(4);wr.setframerate(48000);wr.setnframes(samples)
+            while data:=rd.read(48000*8):wr.writeframesraw(data)
+            check(wr.getnframes()==samples,'PCM data changed.')
+        aac=tool['adobe'](root/'encode',mix,rate,samples/48000)
+        mix.unlink()
+        check([snap(p) for p in (video,sound)]==original,'A host track changed.')
+        # Only the unpublished video is modified. The native writer
+        # owns its directory and makes the exclusive public rename.
+        library=runpy.run_path(str(Path(__file__).resolve().with_name('join-aac')))
+        report=library['attach'](video,aac,samples)
+        check(report['frames']==n and snap(sound)==original[1],'A host track changed.')
+        verify(video,n,hz)
+        tool['publish'](video,output)
+
+if __name__=='__main__':
+    signal.signal(signal.SIGTERM,tool['stop'])
+    signal.signal(signal.SIGINT,tool['stop'])
+    try:exported()
+    except (ValueError,IndexError,KeyError,TypeError,ArithmeticError,OSError,EOFError,wave.Error,sp.SubprocessError) as e:
+        sys.exit('Could not finish native Adobe AAC. '+str(e))

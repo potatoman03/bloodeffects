@@ -1,0 +1,219 @@
+{
+  "effects": {
+    "schema": 1,
+    "status": "exact",
+    "passed": true,
+    "references": 1,
+    "frames": 600,
+    "exactReferences": [
+      "reference1"
+    ],
+    "framesWithZeroAllowance": 600,
+    "changesWithZeroAllowance": 0,
+    "framesOutsideAllowance": 0,
+    "firstFrameOutside": null,
+    "largestExcessFrame": null,
+    "peakWithinAllowance": true,
+    "maximumReferenceChangeYUV": [
+      0,
+      0,
+      0
+    ],
+    "maximumCandidateChangeYUV": [
+      0,
+      0,
+      0
+    ],
+    "matchingColorTags": true,
+    "matchingDecodedAudio": true,
+    "pairs": [
+      {
+        "left": "reference1",
+        "right": "candidate",
+        "exact": true,
+        "exactFrames": 600,
+        "matchingColorTags": true,
+        "meanSSIM": 1.0,
+        "minimumSSIM": 1.0,
+        "squaredError": 0,
+        "peakByPlane": [
+          0,
+          0,
+          0
+        ],
+        "audioStatus": "identical"
+      }
+    ]
+  },
+  "intentionalLowerRate": {
+    "schema": 1,
+    "status": "review",
+    "passed": false,
+    "references": 1,
+    "frames": 600,
+    "exactReferences": [],
+    "framesWithZeroAllowance": 600,
+    "changesWithZeroAllowance": 600,
+    "framesOutsideAllowance": 600,
+    "firstFrameOutside": 0,
+    "largestExcessFrame": 0,
+    "peakWithinAllowance": false,
+    "maximumReferenceChangeYUV": [
+      0,
+      0,
+      0
+    ],
+    "maximumCandidateChangeYUV": [
+      50,
+      25,
+      32
+    ],
+    "matchingColorTags": true,
+    "matchingDecodedAudio": false,
+    "pairs": [
+      {
+        "left": "reference1",
+        "right": "candidate",
+        "exact": false,
+        "exactFrames": 0,
+        "matchingColorTags": true,
+        "meanSSIM": 0.992162485,
+        "minimumSSIM": 0.984883,
+        "squaredError": 6450836138,
+        "peakByPlane": [
+          50,
+          25,
+          32
+        ],
+        "audioStatus": "different"
+      }
+    ]
+  },
+  "natural": {
+    "schema": 1,
+    "status": "within_observed_spread",
+    "passed": true,
+    "references": 3,
+    "frames": 600,
+    "exactReferences": [
+      "reference2",
+      "reference3"
+    ],
+    "framesWithZeroAllowance": 548,
+    "changesWithZeroAllowance": 0,
+    "framesOutsideAllowance": 0,
+    "firstFrameOutside": null,
+    "largestExcessFrame": null,
+    "peakWithinAllowance": true,
+    "maximumReferenceChangeYUV": [
+      6,
+      8,
+      7
+    ],
+    "maximumCandidateChangeYUV": [
+      6,
+      8,
+      7
+    ],
+    "matchingColorTags": true,
+    "matchingDecodedAudio": true,
+    "pairs": [
+      {
+        "left": "reference1",
+        "right": "reference2",
+        "exact": false,
+        "exactFrames": 548,
+        "matchingColorTags": true,
+        "meanSSIM": 0.999999553333,
+        "minimumSSIM": 0.999959,
+        "squaredError": 305354,
+        "peakByPlane": [
+          6,
+          8,
+          7
+        ],
+        "audioStatus": "identical"
+      },
+      {
+        "left": "reference1",
+        "right": "reference3",
+        "exact": false,
+        "exactFrames": 548,
+        "matchingColorTags": true,
+        "meanSSIM": 0.999999553333,
+        "minimumSSIM": 0.999959,
+        "squaredError": 305354,
+        "peakByPlane": [
+          6,
+          8,
+          7
+        ],
+        "audioStatus": "identical"
+      },
+      {
+        "left": "reference2",
+        "right": "reference3",
+        "exact": true,
+        "exactFrames": 600,
+        "matchingColorTags": true,
+        "meanSSIM": 1.0,
+        "minimumSSIM": 1.0,
+        "squaredError": 0,
+        "peakByPlane": [
+          0,
+          0,
+          0
+        ],
+        "audioStatus": "identical"
+      },
+      {
+        "left": "reference1",
+        "right": "candidate",
+        "exact": false,
+        "exactFrames": 548,
+        "matchingColorTags": true,
+        "meanSSIM": 0.999999553333,
+        "minimumSSIM": 0.999959,
+        "squaredError": 305354,
+        "peakByPlane": [
+          6,
+          8,
+          7
+        ],
+        "audioStatus": "identical"
+      },
+      {
+        "left": "reference2",
+        "right": "candidate",
+        "exact": true,
+        "exactFrames": 600,
+        "matchingColorTags": true,
+        "meanSSIM": 1.0,
+        "minimumSSIM": 1.0,
+        "squaredError": 0,
+        "peakByPlane": [
+          0,
+          0,
+          0
+        ],
+        "audioStatus": "identical"
+      },
+      {
+        "left": "reference3",
+        "right": "candidate",
+        "exact": true,
+        "exactFrames": 600,
+        "matchingColorTags": true,
+        "meanSSIM": 1.0,
+        "minimumSSIM": 1.0,
+        "squaredError": 0,
+        "peakByPlane": [
+          0,
+          0,
+          0
+        ],
+        "audioStatus": "identical"
+      }
+    ]
+  }
+}

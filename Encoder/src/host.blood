@@ -1,0 +1,44 @@
+namespace bloodcut
+
+// Premiere owns its request clock, effects, audio and output file. Its
+// private process sends the next finished image, never a media path.
+priv fn host_policy(width: i64, height: i64, fps: i64, scale: i64, count: i64, rate: i64, cores: i64) -> Vec<i64> {
+    if width < 16 || width > 8192 || height < 16 || height > 8192 ||
+        width%2 != 0 || height%2 != 0 || width*height > 35389440 { return [] }
+    if scale < 1 || scale > 10000000 || fps < scale || fps > scale*120 ||
+        rate < 1 || rate > 250 || count < 1 || count > 100000000 { return [] }
+    let available: i64 = if cores >= 8 { cores-3 } else if cores >= 3 { cores-1 } else { 1 }
+    if available > 16 { available=16 }
+    let density = rate*10000000000*scale/(width*height*fps)
+    let detail: i64 = if density <= 1600 { 1 } else { 0 }
+    [width,height,fps,scale,count,rate,available,detail]
+}
+
+priv fn host_export(args: Vec<str>) -> u8 needs { Media, std.sys.Stdio } {
+    if args.len() != 7 { return usage() }
+    let settings = host_policy(std.num.parse_i64(args[1]) ?? 0, std.num.parse_i64(args[2]) ?? 0,
+            std.num.parse_i64(args[3]) ?? 0, std.num.parse_i64(args[4]) ?? 0,
+            std.num.parse_i64(args[5]) ?? 0, std.num.parse_i64(args[6]) ?? 0, Media.cores())
+    if settings.len() != 8 { return abort("Invalid Premiere render dimensions, rate or duration.") }
+    if Media.open_render(settings) < 0 { return 1 }
+    let n = settings[4]
+    let i: i64 = 0
+    while i < n {
+        if Media.rendered(i) < 0 { return 1 }
+        i += 1
+    }
+    if Media.end_render(n) < 0 { return 1 }
+    0
+}
+
+test "Premiere render bounds and CPU reservation" {
+    let t = host_policy(3840,2160,30000,1001,18000,76,18)
+    assert t.len() == 8 && t[6] == 15 && t[7] == 0
+    assert host_policy(3840,2160,30,1,135,15,16)[7] == 1
+    assert host_policy(1920,1080,25,1,1,8,1)[6] == 1
+    assert host_policy(8192,8192,30,1,60,76,18).len() == 0
+    assert host_policy(1279,720,30,1,1,15,18).len() == 0
+    assert host_policy(1280,720,121,1,1,15,18).len() == 0
+    assert host_policy(1280,720,30,0,1,15,18).len() == 0
+    assert host_policy(1280,720,30,1,0,15,18).len() == 0
+}

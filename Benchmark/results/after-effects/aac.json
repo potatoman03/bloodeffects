@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "description": "AAC-LC access unit payloads from MP4 sample tables, including final flush packet",
+  "adobe": "e27c31d44d1b8f30701945588aaa0491ed57582bca8fd0d55e2101733e14dfbb",
+  "blood": "e27c31d44d1b8f30701945588aaa0491ed57582bca8fd0d55e2101733e14dfbb",
+  "packets": 28126,
+  "exact": 28126,
+  "flushSizeBytes": 504
+}

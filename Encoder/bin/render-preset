@@ -1,0 +1,71 @@
+#!/opt/homebrew/bin/python3
+"""Build local .epr settings for the Blood Render H.264 exporter."""
+from pathlib import Path
+import xml.etree.ElementTree as ET
+import uuid
+FORMAT='Blood Render H.264'
+MODES={'auto':0,'render':1,'match':2,'fast':3,'parallel':4,'cbr':5,'reuse':6}
+def preset(path,mode,rate,audio='local',xmp=True):
+    if mode not in MODES or not 1<=rate<=250 or audio not in ('local','adobe','silent','plugin'):
+        raise ValueError('Choose a valid Premiere mode, 1 to 250 Mbps and a supported sound option.')
+    r=ET.Element('PremiereData',Version='3')
+    def add(parent,key,data=None,**attrs):
+        item=ET.SubElement(parent,key,attrs)
+        if data is not None:item.text=str(data).lower() if isinstance(data,bool) else str(data)
+        return item
+    add(r,'ExportXMPOptionKey',10 if xmp else 0)
+    filters=add(r,'StandardFilters',Version='1')
+    for k in ('RenderAlphaOnly','UseFrameBlending','UsePreview','UseMaximumRenderQuality','DeinterlaceState','CropState'):
+        add(filters,k,False)
+    add(filters,'CustomStartTime',-101606400000000000)
+    add(filters,'CropType',0);add(filters,'CropRect','0,0,0,0')
+    add(filters,'TimeInterpolationType',0)
+    add(r,'DoVideo',True);add(r,'DoAudio',audio in ('local','plugin'))
+    add(r,'PresetID',str(uuid.uuid4()))
+    add(r,'ExportParamContainer',ObjectRef='1')
+    add(r,'ExporterFileType',0x426c5234);add(r,'ExporterClassID',0x426c5278)
+    add(r,'ExporterName',FORMAT);add(r,'PresetCreatorApp','Blood Encoder')
+    add(r,'PresetComments','Progressive square pixels. Rec. 709 SDR.')
+    add(r,'PresetName','Blood '+mode+' '+str(rate)+' Mbps')
+    video=[('BloodVideoMode',MODES[mode]),('BloodRateMbps',rate)]
+    sound=[('BloodAAC',48000),('BloodAdobeAudio',audio=='plugin')]
+    objects=0
+    def node(name,kind):
+        nonlocal objects
+        objects+=1
+        return add(r,name,ObjectID=str(objects),ClassID=kind,Version='1')
+    def group(items):
+        container=node('ExporterParamContainer','5c20a4a5-5e7c-4032-85b8-26ad4531fe7b')
+        add(container,'ContainedParamsVersion',1)
+        listing=add(container,'ParamContainerItems',Version='1')
+        for i,(key,v) in enumerate(items):
+            children=isinstance(v,list)
+            toggle=isinstance(v,bool)
+            param=node('ExporterParam','d0f6b8af-8ddb-4381-acf8-3e817480d07d' if toggle else '9f049ab7-d48f-43e9-a8ca-4d7f21233625')
+            add(listing,'ParamContainerItem',Index=str(i),ObjectRef=param.get('ObjectID'))
+            if key=='0':
+                add(param,'ParamTargetBitrate',0);add(param,'ParamTargetID',0)
+            add(param,'ParamAuxType');add(param,'ParamAuxValue')
+            if children:add(param,'ExporterChildParams',ObjectRef=group(v))
+            if key=='0':add(param,'ParamName')
+            add(param,'ParamIdentifier',key)
+            for tag in ('ParamConstrainedListIsOptional','IsFilePathString','IsOptionalParamEnabled','IsOptionalParam','IsParamPairGroup','ParamIsPassword','ParamIsMultiLine','ParamIsHidden','ParamIsDisabled','ParamIsIndependant','ParamIsSlider','ParamDontSerializeValue'):
+                add(param,tag,(tag=='ParamIsDisabled' and key=='BloodAAC') or (tag=='ParamIsSlider' and key=='BloodRateMbps'))
+            add(param,'ParamOrdinalValue',i)
+            add(param,'ParamType',10 if key=='0' else 8 if children else 1 if toggle else 2)
+            add(param,'ParamValue',0 if children else v)
+        return container.get('ObjectID')
+    group([('0',[('ADBEVideoTabGroup',[('ADBEVideoCodecGroup',video)]),('ADBEAudioTabGroup',[('ADBEAudioCodecGroup',sound)])])])
+    ET.indent(r,space='\t')
+    with path.open('xb') as f:ET.ElementTree(r).write(f,encoding='UTF-8',xml_declaration=True)
+    return path
+if __name__=='__main__':
+    import argparse
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('destination',type=Path)
+    p.add_argument('--mode',choices=MODES,default='auto')
+    p.add_argument('--mbps',type=int,default=76)
+    p.add_argument('--audio',choices=['local','silent','plugin'],default='local',help='Use plugin for a direct in-editor export with a separate Adobe AAC pass.')
+    p.add_argument('--no-xmp',action='store_true')
+    a=p.parse_args()
+    preset(a.destination,a.mode,a.mbps,a.audio,not a.no_xmp)

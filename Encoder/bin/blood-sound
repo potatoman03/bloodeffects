@@ -1,0 +1,399 @@
+#!/usr/bin/env python3
+"""Optional local Adobe AAC companion for Match. No reference movie is read.
+
+The Blood worker renders all video. Only the approved audio tracks, stripped
+of video, are sent to a separate, short-lived Media Encoder 2027 session.
+The companion makes a new 32-bit PCM timeline and bounds the AAC track to
+the picture edit before publishing the movie.
+"""
+from __future__ import annotations
+import ctypes
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import time
+import wave
+import xml.etree.ElementTree as ET
+
+TOOLS=Path(__file__).resolve().parent
+ENGINE=TOOLS/'blood-encoder'
+BUNDLE=Path('/Applications/Adobe Media Encoder 2027/Adobe Media Encoder 2027.app')
+PROGRAM=BUNDLE/'Contents/MacOS/Adobe Media Encoder 2027'
+PRESETS=BUNDLE/'Contents/MediaIO/systempresets'
+FFMPEG=Path('/opt/homebrew/bin/ffmpeg')
+PROBE=Path('/opt/homebrew/bin/ffprobe')
+
+def check(test,message):
+    if not test:raise ValueError(message)
+
+def note(text):
+    print(text,file=sys.stderr,flush=True)
+
+def snapshot(path):
+    s=path.stat()
+    check(stat.S_ISREG(s.st_mode),'Expected a regular local movie.')
+    return s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns
+
+def running():
+    # Match the executable and its complete argument string. Never address
+    # an editor by name, send GUI keystrokes or operate a shared queue.
+    rows=sp.check_output(['/bin/ps','-Aww','-o','pid=,command='],text=True,errors='replace').splitlines()
+    items=[]
+    for row in rows:
+        fields=row.split(None,1)
+        if len(fields)==2 and (fields[1]==str(PROGRAM) or fields[1].startswith(str(PROGRAM)+' ')):
+            items.append((int(fields[0]),fields[1]))
+    return items
+
+def preset(job,rate):
+    if rate:
+        path=PRESETS/'4E49434B_41414320/Stereo AAC, 48kHz 256kbps.epr'
+        key='ADBEAudioBitrate'
+        value=str(rate)
+    else:
+        path=PRESETS/'3F3F3F3F_57415645/Waveform Audio 48kHz 16-bit.epr'
+        key='ADBEAudioSampleType'
+        value='3' # signed 32-bit PCM
+    check(path.is_file(),'Install Media Encoder 2027 with the default audio presets, or choose Match with local AAC.')
+    tree=ET.parse(path)
+    root=tree.getroot()
+    params={p.findtext('ParamIdentifier'):p.find('ParamValue') for p in tree.findall('.//ParamIdentifier/..')}
+    check(root.findtext('DoAudio')=='true' and root.findtext('DoVideo')!='true' and key in params
+          and params['ADBEAudioRatePerSecond'].text=='48000' and params['ADBEAudioNumChannels'].text=='2',
+          'Unexpected Adobe audio preset. Use a standard installation of Media Encoder 2027.')
+    params[key].text=value
+    root.find('PresetName').text='Blood local audio '+value
+    result=job/'Sound.epr'
+    with result.open('xb') as dst:tree.write(dst,encoding='UTF-8',xml_declaration=True)
+    return result
+
+# All input paths in this script belong to this job. No untrusted source
+# filenames or commands are embedded. Do not touch a session unless it was
+# started with both private profile markers and the queue is empty.
+SCRIPT=r'''(function(paths){
+    if($.getenv("HOME")!=paths.profile || $.getenv("BLOOD_SOUND_SESSION")!=paths.folder)return;
+    var result=new File(paths.status),done=false;
+    function finish(text){
+        if(done)return;
+        done=true;
+        if(result.open("w")){result.write(text);result.close();}
+        app.quit();
+    }
+    try{
+        var encoder=app.getEncoderHost();
+        if(encoder.isBatchRunning() || new File(paths.output).exists ||
+            !new File(paths.input).exists || !new File(paths.preset).exists)return;
+        var engine=app.getExporter();
+        engine.addEventListener("onEncodeComplete",function(){finish("OK");},false);
+        engine.addEventListener("onError",function(e){finish("Error "+e.error);},false);
+        if(!engine.exportItem(paths.input,paths.output,paths.preset,false,false))finish("No encoder.");
+    }catch(e){finish("Could not start audio conversion. "+e.toString());}
+})(__PATHS__);'''
+
+def adobe(job,source,rate,seconds):
+    check(not running(),'Media Encoder is open. Finish your queue and quit it, or select local AAC in Blood.')
+    job.mkdir(mode=0o700)
+    profile=job/'profile'
+    for folder in ['Library/Preferences','Library/Caches','Library/Application Support','Documents']:
+        (profile/folder).mkdir(parents=True)
+    script=job/'Sound.jsx'
+    reply=job/'status.txt'
+    output=job/('track.aac' if rate else 'track.wav')
+    args=dict(folder=job,profile=profile,status=reply,input=source,preset=preset(job,rate),output=output)
+    text=json.dumps({k:str(v) for k,v in args.items()},ensure_ascii=True)
+    script.write_text(SCRIPT.replace('__PATHS__',text),encoding='ascii')
+    launch=['/usr/bin/open','-n','-g','-j','--env','BLOOD_SOUND_SESSION='+str(job),'--env',
+            'HOME='+str(profile),'--env','CFFIXED_USER_HOME='+str(profile),'-a',BUNDLE,
+            '--args','--console','es.processFile',script]
+    owned=None
+    marker='--console es.processFile '+str(script)
+    def locate():
+        selected=[item for item in running() if marker in item[1]]
+        return selected[0] if len(selected)==1 else None
+    try:
+        sp.run(launch,check=True,timeout=30,stdin=sp.DEVNULL)
+        deadline=time.monotonic()+max(120,seconds+60)
+        while time.monotonic()<deadline:
+            current=locate()
+            if current:
+                if owned is None:owned=current
+                check(owned==current,'The dedicated audio session changed.')
+            elif owned or reply.is_file():break
+            time.sleep(.25)
+        else:raise ValueError('The separate Media Encoder audio pass timed out.')
+    finally:
+        # Close only the exact helper launched above, including on cancellation.
+        current=locate()
+        if current and (owned is None or owned==current):
+            try:os.kill(current[0],signal.SIGTERM)
+            except ProcessLookupError:pass
+            for _ in range(30):
+                if locate()!=current:break
+                time.sleep(.1)
+    check(reply.is_file() and reply.read_text(encoding='utf-8-sig').strip()=='OK'
+          and output.is_file() and not output.is_symlink() and output.stat().st_size>0,
+          'No completed audio from Media Encoder. Check its license or select local AAC.')
+    return output
+
+def publish(work,target):
+    # macOS RENAME_EXCL requires a new name and works on the same volume.
+    libc=ctypes.CDLL(None,use_errno=True)
+    fn=libc.renamex_np
+    fn.argtypes=[ctypes.c_char_p,ctypes.c_char_p,ctypes.c_uint]
+    fn.restype=ctypes.c_int
+    if fn(os.fsencode(work),os.fsencode(target),0x4):
+        n=ctypes.get_errno()
+        raise OSError(n,os.strerror(n),str(target))
+
+def set_presentation(movie, samples):
+    """Bound only the new AAC track's presentation to the numbered pictures.
+
+    Adobe keeps one AAC flush unit beyond the visible edit. The media header
+    describes all the packets and the edit list specifies which to present.
+    Read the muxer's own boxes by size. Never scan for strings in a payload.
+    """
+    with movie.open('r+b') as f:
+        def expect(test):
+            if not test:raise ValueError('The new movie does not have the expected AAC or video timing.')
+        def read(start,n):
+            f.seek(start);b=f.read(n)
+            expect(len(b)==n)
+            return b
+        def num(start,n=4):
+            return int.from_bytes(read(start,n),'big')
+        def parts(bounds,kind):
+            start,end=bounds
+            while start<end:
+                expect(end-start>=8)
+                size=num(start);tag=read(start+4,4);header=8
+                if size==1:
+                    size=num(start+8,8);header=16
+                expect(header<=size<=end-start)
+                if tag==kind:yield start+header,start+size
+                start+=size
+        def one(bounds,kind):
+            box,=parts(bounds,kind)
+            return box
+        def version(bounds,n):
+            pos,end=bounds
+            v=num(pos,1)
+            expect(v in (0,1))
+            width=4+4*v
+            expect(end-pos>=n+width)
+            return pos,width
+        def media(bounds):
+            pos,w=version(bounds,12)
+            k=pos+4+2*w
+            expect(k+4+w<=bounds[1])
+            return num(k),num(k+4,w)
+        def duration(trak):
+            t,tw=version(one(trak,b'tkhd'),24)
+            el=one(one(trak,b'edts'),b'elst')
+            e,ew=version(el,12)
+            expect(num(e+4)==1 and e+12+2*ew==el[1])
+            expect(num(e+8+2*ew)==65536)
+            tk=t+12+2*tw
+            expect(tk+tw<=one(trak,b'tkhd')[1])
+            expect(num(tk,tw)==num(e+8,ew))
+            return num(tk,tw),num(e+8+ew,ew),[(tk,tw),(e+8,ew)]
+        moov=one((0,f.seek(0,2)),b'moov')
+        clock,total=media(one(moov,b'mvhd'))
+        tracks={}
+        for tr in parts(moov,b'trak'):
+            mdia=one(tr,b'mdia')
+            kind=read(one(mdia,b'hdlr')[0]+8,4)
+            expect(kind in [b'vide',b'soun'] and kind not in tracks)
+            tracks[kind]=(tr,mdia)
+        expect(len(tracks)==2)
+        video,vm=tracks[b'vide'];sound,sm=tracks[b'soun']
+        visible,_,_=duration(video)
+        raw,offset,fields=duration(sound)
+        rate,frames=media(one(vm,b'mdhd'))
+        hz,audio=media(one(sm,b'mdhd'))
+        expect(visible>0 and clock>0 and rate>0 and offset==0 and hz==48000)
+        expect(visible*rate==frames*clock and (visible*hz+clock//2)//clock==samples)
+        expect(audio==((samples+1023)//1024+1)*1024 and raw==total and raw>=visible)
+        expect(abs(raw*hz-audio*clock)<hz)
+        # The FFmpeg MP4 muxer adds a one-unit 'roll' recovery group.
+        # That group changes how AVFoundation interprets AAC priming even
+        # when every payload and edit is identical. The Adobe AAC writer
+        # omits that group. Retire this exact pair in our own new audio
+        # table without moving any media bytes or touching the video table.
+        stbl=one(one(sm,b'minf'),b'stbl')
+        groups=[list(parts(stbl,k)) for k in (b'sgpd',b'sbgp')]
+        expect(len(groups[0])==len(groups[1]) and len(groups[0])<=1)
+        if groups[0]:
+            g,r=groups[0][0],groups[1][0]
+            expect(g[1]-g[0]==18 and r[1]-r[0]==20)
+            expect(read(g[0],18)==bytes.fromhex('01000000 726f6c6c 00000002 00000001 ffff'))
+            expect(read(r[0],12)==bytes.fromhex('00000000 726f6c6c 00000001') and
+                   num(r[0]+12)==audio//1024 and num(r[0]+16)==1)
+            for pos,end in (g,r):
+                # A standard 32-bit box header is required for this edit.
+                expect(num(pos-8)==end-pos+8)
+                f.seek(pos-4)
+                if f.write(b'free')!=4:raise OSError('Unable to update AAC recovery metadata.')
+        for pos,width in fields:
+            f.seek(pos)
+            if f.write(visible.to_bytes(width,'big'))!=width:raise OSError('Unable to write the audio edit.')
+        f.flush()
+        expect(duration(sound)[:2]==(visible,0))
+        expect(not list(parts(stbl,b'sgpd')) and not list(parts(stbl,b'sbgp')))
+
+def plan(argv):
+    if len(argv)==6 and argv[0]=='h264':
+        p=argv[5]
+        sources=[(argv[1],argv[4])]
+    elif len(argv)>=8 and len(argv)%2==0 and argv[0]=='assemble' and argv[1].startswith('h264+'):
+        p=argv[1][5:]
+        sources=list(zip(argv[4::2],argv[5::2]))
+    else:
+        raise ValueError('Use blood-sound h264 INPUT OUTPUT.mp4 MBPS RANGES ae-ame|pr-ame')
+    check(p in ('ae-ame','pr-ame') and (1<=int(argv[3])<=500),
+          'Choose ae-ame or pr-ame and a bitrate of 1 to 500 Mbps.')
+    target=Path(argv[2]).absolute()
+    check(target.suffix=='.mp4' and target.parent.is_dir() and not os.path.lexists(target),
+          'Choose a new local MP4 filename in an existing folder.')
+    rate=192 if p=='ae-ame' else 320
+    assets={};sequence=[];elapsed=0;clock=None
+    for path,spec in sources:
+        src=Path(path).resolve(strict=True)
+        if src not in assets:
+            ident=snapshot(src)
+            items=sp.check_output([ENGINE,'probe',src],stdin=sp.DEVNULL,timeout=90).split()
+            width,height,num,den,frames,hz=map(int,items)
+            check(hz in (0,48000),'Adobe AAC requires 48 kHz stereo audio.')
+            item=(width,height,num,den,hz)
+            if clock is None:clock=item
+            check(clock==item,'All movies need the same size, frame rate and sound format.')
+            assets[src]=(frames,ident)
+        frames=assets[src][0]
+        for span in (('0:'+str(frames)) if spec=='all' else spec).split(','):
+            check(re.fullmatch(r'[0-9]{1,12}:[0-9]{1,12}(?::(?:plain|mirror|mono|matte|vflip|rotate180))?',span),
+                  'Choose valid frame ranges.')
+            first,end=map(int,span.split(':')[:2])
+            check(first<end<=frames and len(sequence)<10000,'Range falls outside the source movie.')
+            count=end-first
+            sample=lambda i:(i*den*hz+num//2)//num
+            # Round cumulative boundaries exactly as the Blood scheduler does.
+            sequence.append((src,sample(first),sample(elapsed+count)-sample(elapsed)))
+            elapsed+=count
+            check(elapsed<=100000000,'Movie is too long.')
+    check(clock and sequence,'The timeline is empty.')
+    samples=sample(elapsed)
+    check(samples<=(2**32-128)//8,'This soundtrack exceeds the WAV size limit. Choose local AAC.')
+    return target,rate,assets,sequence,samples,clock
+
+def export_audio(work,assets,sequence,samples,clock,rate):
+    check(FFMPEG.is_file() and PROBE.is_file(),'Install Homebrew FFmpeg 8 before using Adobe AAC.')
+    check(PROGRAM.is_file(),'Install Adobe Media Encoder 2027, or select local AAC in Blood.')
+    check(not running(),'Media Encoder is open. Finish the queue and quit it, or use local AAC.')
+    _,_,num,den,_=clock
+    decoded={}
+    for index,(src,(frames,identity)) in enumerate(assets.items()):
+        note('Preparing audio track '+str(index+1)+' of '+str(len(assets))+' in Media Encoder.')
+        opts=['-v','error','-f','mov','-enable_drefs','0','-protocol_whitelist','file']
+        raw=sp.check_output([PROBE,*opts,'-select_streams','a','-show_entries',
+            'stream=codec_name,sample_rate,channels,start_pts','-of','json',src],stdin=sp.DEVNULL,timeout=90)
+        stream,=json.loads(raw)['streams']
+        check(stream['channels']==2 and int(stream['sample_rate'])==48000 and int(stream['start_pts'])==0,
+              'Adobe audio needs one 48 kHz stereo track starting at zero.')
+        is_aac=stream['codec_name']=='aac'
+        check(is_aac or stream['codec_name'].startswith('pcm_'),'Expected stereo AAC or PCM.')
+        # A temporary audio-only file retains the original priming metadata.
+        # No project, video track or original pathname is handed to Adobe.
+        prefix='source-'+str(index)
+        audio=work/(prefix+('.m4a' if is_aac else '.mov'))
+        sp.run([FFMPEG,'-nostdin','-xerror',*opts,'-i',src,'-map','0:a:0','-c:a','copy',
+                '-movie_timescale','48000','-movflags','+faststart','-map_metadata','-1',
+                '-map_metadata:s:a:0','-1','-map_chapters','-1',audio],check=True,stdin=sp.DEVNULL)
+        check(snapshot(src)==identity,'An original changed while preparing sound.')
+        folder=work/('decode-'+str(index))
+        path=adobe(folder,audio,0,frames*den/num)
+        audio.unlink()
+        try:
+            with wave.open(str(path),'rb') as rd:
+                check(rd.getparams()[:3]==(2,4,48000) and rd.getcomptype()=='NONE',
+                      'Expected uncompressed 32-bit stereo sound from Media Encoder.')
+                check(abs(rd.getnframes()-(frames*den*48000+num//2)//num)<=1,
+                      'The source audio and video do not share a duration. Choose local AAC.')
+        except wave.Error as e:
+            raise ValueError('The Adobe audio pass requires a 32-bit PCM WAV.') from e
+        decoded[src]=path
+    mix=work/'Timeline.wav'
+    with wave.open(str(mix),'wb') as wr:
+        wr.setnchannels(2);wr.setsampwidth(4);wr.setframerate(48000);wr.setnframes(samples)
+        for src,start,count in sequence:
+            with wave.open(str(decoded[src]),'rb') as rd:
+                check(start+count<=rd.getnframes(),'Selected audio ends early. Choose local AAC.')
+                rd.setpos(start)
+                while count:
+                    length=min(count,48000)
+                    data=rd.readframes(length)
+                    check(len(data)==8*length,'Short audio read.')
+                    wr.writeframesraw(data)
+                    count-=length
+        check(wr.getnframes()==samples,'The sound length changed during assembly.')
+    for path in decoded.values():path.unlink()
+    note('Encoding the timeline in Media Encoder at '+str(rate)+' kbps AAC.')
+    track=adobe(work/'encode',mix,rate,samples/48000)
+    mix.unlink()
+    # Check framing before spending time on any video work. The worker also
+    # checks each packet as it muxes and verifies the exact number at EOF.
+    with track.open('rb') as f:
+        for _ in range((samples+1023)//1024+1):
+            h=f.read(7)
+            check(len(h)==7 and h[:3]==b'\xff\xf1L' and h[3]>>6==2 and not h[6]&3,
+                  'Unexpected Adobe AAC configuration or frame count.')
+            n=(((h[3]&3)<<11)|(h[4]<<3)|(h[5]>>5))-7
+            check(1<=n<=1536 and len(f.read(n))==n,'Unexpected AAC packet length.')
+        check(not f.read(1),'Media Encoder returned excess audio.')
+    return track
+
+def execute(argv):
+    target,rate,assets,sequence,samples,clock=plan(argv)
+    def unchanged():
+        check(all(snapshot(src)==meta[1] for src,meta in assets.items()),
+              'A source movie changed during the export.')
+    with tempfile.TemporaryDirectory(prefix='.blood-sound-',dir=target.parent) as stage:
+        path=Path(stage).resolve()/'Movie.mp4'
+        args=argv.copy()
+        args[2]=str(path)
+        if samples:
+            tune='ae-sound-fd' if rate==192 else 'pr-sound-fd'
+        else:tune='ae192' if rate==192 else 'pr320'
+        if args[0]=='h264':args[5]=tune
+        else:args[1]='h264+'+tune
+        with tempfile.TemporaryDirectory(prefix='BloodSound-') as temp:
+            work=Path(temp).resolve()
+            if samples:
+                track=export_audio(work,assets,sequence,samples,clock,rate)
+                unchanged()
+                note('Adobe AAC ready. Rendering the pictures in Blood.')
+                with track.open('rb') as source:
+                    sp.run([ENGINE,*args],stdin=source,check=True)
+                set_presentation(path,samples)
+            else:
+                note('Video only. Skipping Media Encoder.')
+                sp.run([ENGINE,*args],stdin=sp.DEVNULL,check=True)
+        unchanged()
+        check(not path.is_symlink() and path.is_file(),'Missing completed movie.')
+        publish(path,target)
+
+def stop(sig,frame):
+    signal.signal(signal.SIGTERM,signal.SIG_IGN)
+    signal.signal(signal.SIGINT,signal.SIG_IGN)
+    raise InterruptedError('Export cancelled.')
+
+if __name__=='__main__':
+    signal.signal(signal.SIGTERM,stop)
+    signal.signal(signal.SIGINT,stop)
+    try:execute(sys.argv[1:])
+    except (ValueError,OSError,KeyError,IndexError,TypeError,AttributeError,ET.ParseError,sp.SubprocessError,wave.Error,EOFError,OverflowError) as e:
+        sys.exit('Adobe audio export stopped. '+str(e))

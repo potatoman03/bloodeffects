@@ -1,0 +1,19 @@
+{
+  "adobe": "After Effects",
+  "project_sha256": "24bfe40c1af5528d124ae6d26d546b93d8795ebb364b218a09e41ec201d34e06",
+  "profile": "ae-ame",
+  "controlSeconds": 433.334929,
+  "controlFootprintBytes": 34012100800,
+  "exportSeconds": 261.702153,
+  "exportFootprintBytes": 2801453296,
+  "decoderOrder": [
+    "reference",
+    "reference",
+    "reference",
+    "reference",
+    "candidate",
+    "candidate"
+  ],
+  "referenceFileSHA256": "d3e3bbf499d29d216752edde1e204eafd8de73828f0a56048927885c8c6c2f54",
+  "candidateFileSHA256": "2885d97339eeb296675e7ead7dfd2d5669e35838acaad32f192d35661c20b078"
+}

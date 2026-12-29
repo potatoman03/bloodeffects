@@ -1,0 +1,5 @@
+Package {
+    name: "bloodstream"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["be_stream_*"] }
+}

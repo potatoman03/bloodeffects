@@ -1,0 +1,120 @@
+namespace bloodcut
+
+// Map a new source edit to references in a previously exported timeline.
+// The same frame can occur more than once. Select the longest available
+// occurrence and combine neighbors to avoid manufacturing dependency breaks.
+priv fn remap(old: Vec<Cut>, wanted: Vec<Cut>) -> Vec<Cut> fails { BadPlan } {
+    let result = Vec.new<Cut>()
+    for request in wanted {
+        let start = request.first
+        while start < request.end {
+            let best: i64 = 0
+            let pos: i64 = 0
+            let base: i64 = 0
+            for c in old {
+                if c.first <= start && start < c.end {
+                    let length = if c.end < request.end { c.end - start } else { request.end - start }
+                    if length > best {
+                        pos = base + start - c.first
+                        best = length
+                    }
+                }
+                base += c.end - c.first
+            }
+            if best == 0 || result.len() >= 10000 { fail BadPlan {} }
+            let n = result.len()
+            if n > 0 && result[n-1].end == pos && result[n-1].effect == request.effect {
+                result[n-1].end += best
+            } else {
+                result.push(Cut { first: pos, end: pos + best, effect: request.effect })
+            }
+            start += best
+        }
+    }
+    result
+}
+
+priv fn remember(source: str, clips: Vec<Cut>, length: i64, audio: i32, mbps: i64) -> bool needs { Media, std.sys.Stdio } {
+    if clips.len() > 2048 { return reject("An edit map holds up to 2,048 spans.") }
+    let data: Vec<i64> = [length, audio.to_i64(), mbps, clips.len().to_i64()]
+    for c in clips {
+        if c.effect != 0 { return reject("Save edit maps only for clean, unmodified source pictures.") }
+        data.push(c.first)
+        data.push(c.end)
+    }
+    Media.remember(source, data) == 0
+}
+
+// Both a direct source and a mapped delivery use the same eligibility
+// policy. The native service independently verifies all media extents,
+// cut boundaries and sample tables before it can publish the new file.
+priv fn try_local(destination: str, clips: Vec<Cut>, info: Info, recode: i32) -> i32 needs { Media, std.sys.Stdio } {
+    let spans = Vec.new<i64>()
+    let transferable = recode == 0 && info.delay == 0
+    let frames: i64 = 0
+    for c in clips {
+        if c.render || c.effect != 0 { transferable = false }
+        frames += c.end - c.first
+        spans.push(c.first)
+        spans.push(c.end)
+    }
+    if transferable && frames == info.frames {
+        let state = Media.local(destination,spans)
+        if state < 0 { return -1 }
+        if state > 0 {
+            std.sys.Stdio.eprintln("Completed $frames frames in ${clips.len()} span(s).")
+            return 1
+        }
+    }
+    std.sys.Stdio.eprintln("Local layout unavailable. Writing a sequential MP4.")
+    0
+}
+
+priv fn recut(args: Vec<str>) -> u8 needs { Media, std.sys.Stdio } {
+    if args.len() < 5 || args.len() > 6 || !args[3].ends_with(".mp4") { return usage() }
+    if args.len() == 6 && args[5] != "local" { return usage() }
+    let data = Vec.filled<i64>(4100, 0)
+    if Media.lookup(args[1],args[2],mut data) < 0 { return 1 }
+    let info = Info {}
+    if Media.open(args[2],mut info) < 0 { return 1 }
+    let old = Vec.new<Cut>()
+    let total: i64 = 0
+    let i: u64 = 4
+    while i < data[3].to_u64() * 2 + 4 {
+        old.push(Cut { first: data[i], end: data[i+1] })
+        total += data[i+1] - data[i]
+        i += 2
+    }
+    if total != info.frames { return abort("Frame count does not match the edit map.") }
+    let desired = try { plan(args[4],data[0])? } catch {
+        BadPlan {} => return abort("Bad source cut list."),
+    }
+    let mapped = try { remap(old,desired)? } catch {
+        BadPlan {} => return abort("A source span is missing from this delivery. Make a full encode."),
+    }
+    let clips = schedule(mapped,true)
+    let recode = if audio_transform(clips,info) { data[1].to_i32() } else { 0 }
+    if args.len() == 6 {
+        let state = try_local(args[3], clips, info, recode)
+        if state < 0 { return 1 }
+        if state > 0 { return 0 }
+    }
+    publish(args[3],clips,info,3,data[2],0,recode)
+}
+
+test "recut in source coordinates crosses a prior edit" {
+    let old = plan("90:150,0:90,150:180",180)?
+    let wanted = plan("60:105,160:180",180)?
+    let m = remap(old,wanted)?
+    assert m.len() == 3
+    assert m[0].first == 120 && m[0].end == 150
+    assert m[1].first == 0 && m[1].end == 15
+    assert m[2].first == 160 && m[2].end == 180
+}
+
+test "recut refuses missing pictures" {
+    let a = plan("60:90,0:30",90)?
+    let b = plan("0:90",90)?
+    let r = try remap(a,b)
+    assert r.is_err()
+}

@@ -1,0 +1,17 @@
+Package {
+    name: "bloodcut"
+    version: "0.1.0"
+    entry: "bloodcut.main"
+    caps: [.Env, .Stdio, .Fs]
+    ffi: Ffi {
+        symbols: ["be_*"]
+        macos: Link {
+            c_sources: ["native/media.c"]
+            include_dirs: ["build/headers"]
+            c_flags: ["-O3"]
+            ld_flags: ["-L/opt/homebrew/lib", "-Lbuild/avc"]
+            libs: ["bloodavc", "avformat", "avcodec", "avutil", "swresample"]
+            frameworks: ["CoreVideo", "CoreMedia", "CoreFoundation", "VideoToolbox", "Accelerate"]
+        }
+    }
+}

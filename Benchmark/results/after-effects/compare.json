@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "exact": true,
+  "video": {
+    "width": 3840,
+    "height": 2160,
+    "fpsNumerator": 30,
+    "fpsDenominator": 1,
+    "frames": 18000,
+    "exactFrames": 18000,
+    "samples": 223948800000,
+    "firstChange": -1,
+    "lastChange": -1,
+    "worstSSIMFrame": -1,
+    "largestErrorFrame": -1,
+    "peakFrame": -1,
+    "meanSSIM": 1.0,
+    "minimumSSIM": 1.0,
+    "matchingTags": true,
+    "colorTags": [
+      [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      [
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    ],
+    "psnrDB": null,
+    "worstFrameSquaredError": 0,
+    "squaredError": 0,
+    "planes": [
+      {
+        "name": "Y",
+        "changed": 0,
+        "maxDifference": 0,
+        "squaredError": 0
+      },
+      {
+        "name": "Cb",
+        "changed": 0,
+        "maxDifference": 0,
+        "squaredError": 0
+      },
+      {
+        "name": "Cr",
+        "changed": 0,
+        "maxDifference": 0,
+        "squaredError": 0
+      }
+    ]
+  },
+  "audio": {
+    "status": "identical",
+    "tracks": [
+      1,
+      1
+    ],
+    "sampleRate": 48000,
+    "channels": 2,
+    "lengths": [
+      28800000,
+      28800000
+    ],
+    "starts": [
+      0,
+      0
+    ],
+    "comparedPerChannel": 28800000,
+    "changedSamples": 0,
+    "peakDifference": 0,
+    "offsetSamples": 0,
+    "presentationOffsetSamples": 0,
+    "rmsDifference": [
+      0,
+      0
+    ],
+    "correlation": [
+      1,
+      1
+    ],
+    "alignedComparedPerChannel": 28800000,
+    "alignedCorrelation": [
+      1,
+      1
+    ]
+  }
+}

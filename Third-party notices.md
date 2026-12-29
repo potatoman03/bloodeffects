@@ -1,0 +1,5 @@
+# Third-party components
+
+The `blood-encoder` program, including the copies in the app and optional Adobe bundles, contains a local 8-bit x264 encoder. It uses a modification for Apple silicon. Its build scripts, [corresponding x264 sources](Encoder/ThirdParty/x264/), [change log](Encoder/ThirdParty/x264/CHANGES-BLOOD.md), [authors](Encoder/ThirdParty/x264/AUTHORS) and [GNU GPL license](Encoder/ThirdParty/x264/COPYING) are included. The combined encoder worker is provided under the GNU GPL version 2 or later, without warranty. Its Blood orchestration and native source are in [Encoder](Encoder/). The local [rebuild script](rebuild.sh) recreates the worker and the desktop app.
+
+The encoder uses FFmpeg libraries from the Mac's separate Homebrew installation. Check that installation for its configuration, source and notices. The Apple frameworks, Adobe applications and Adobe SDKs are external dependencies. The Adobe menu and exporter adapters launch a separate worker. This package is an independent local project and does not include an Adobe SDK or the Adobe applications.

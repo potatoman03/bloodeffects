@@ -1,0 +1,52 @@
+namespace bloodcut
+
+@repr(C) @derive(Copy)
+priv struct Info {
+    frames: i64 = 0
+    fps_num: i64 = 0
+    fps_den: i64 = 0
+    sample_rate: i64 = 0
+    width: i64 = 0
+    height: i64 = 0
+    delay: i64 = 0
+    pcm: i64 = 0
+}
+
+@repr(C) @derive(Copy)
+priv struct Sample {
+    pts: i64 = 0
+    dts: i64 = 0
+    duration: i64 = 0
+    stream: i32 = 0
+    sync: i32 = 0
+}
+
+priv extern service Media {
+    fn local(path: [u8], spans: [i64]) -> i32 = "be_index"
+    fn remember(original: [u8], plan: [i64]) -> i32 = "be_remember"
+    fn lookup(original: [u8], previous: [u8], mut plan: [i64]) -> i32 = "be_lookup"
+    fn version() -> i32 = "be_version"
+    fn open(path: [u8], mut info: Info) -> i32 = "be_open"
+    fn chain(path: [u8], mut info: Info) -> i32 = "be_chain"
+    fn inspect(path: [u8], mut info: Info) -> i32 = "be_inspect"
+    fn close() = "be_close"
+    fn start(path: [u8], mode: i32, mbps: i32, quality: i32, recode: i32, expected: i64) -> i32 = "be_start"
+    fn sync(first: i64, end: i64) -> i64 = "be_sync"
+    fn segment(render: i32) -> i32 = "be_segment"
+    fn seek(frame: i64) -> i32 = "be_seek"
+    fn next(mut packet: Sample) -> i32 = "be_next"
+    fn audio(first: i64, end: i64) -> i32 = "be_audio"
+    fn copy(shift: i64) -> i32 = "be_copy"
+    fn send(flush: i32) -> i32 = "be_send"
+    fn picture(mut pts: [i64]) -> i32 = "be_picture"
+    fn encode(frame: i64, effect: i32) -> i32 = "be_encode"
+    fn batch(source: i64, frame: i64, effect: i32, key: i32) -> i32 = "be_batch"
+    fn bridge(mbps: i32, frames: i64, profile: i32) -> i32 = "be_bridge"
+    fn open_render(settings: [i64]) -> i32 = "be_open_render"
+    fn rendered(index: i64) -> i32 = "be_rendered"
+    fn end_render(count: i64) -> i32 = "be_end_render"
+    fn cores() -> i64 = "be_cores"
+    fn configure(params: [i64]) -> i32 = "be_configure"
+    fn seal() -> i32 = "be_seal"
+    fn finish(expected: i64) -> i32 = "be_finish"
+}

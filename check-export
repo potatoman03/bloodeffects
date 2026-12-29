@@ -1,0 +1,130 @@
+#!/opt/homebrew/bin/python3 -I
+"""Compare a Blood export against one or more independent Adobe renders.
+
+Usage: ./check-export Premiere.mp4 Blood.mp4 [--repeat Premiere2.mp4 ...]
+Exit 0 for an exact match or a result within all observed frame bounds,
+3 for differences or incomparable metadata/audio and 1 for an incomplete check.
+"""
+import argparse, array, itertools, json, os, stat, subprocess, sys, tempfile
+from pathlib import Path
+
+tool=Path(__file__).resolve().parent/'Encoder/bin/blood-compare'
+
+def require(ok,msg):
+    if not ok:raise ValueError(msg)
+def stamp(p):
+    s=p.stat()
+    require(stat.S_ISREG(s.st_mode),'Choose local movie files.')
+    return (s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+def compare(left,right):
+    # stdout is a small JSON report. Streaming stderr holds the per-frame
+    # errors and progress. Separate descriptors prevent a two-pipe deadlock.
+    error=array.array('Q')
+    last=''
+    with tempfile.TemporaryFile() as output:
+        child=subprocess.Popen([tool,'--frame-errors',left,right],stdin=subprocess.DEVNULL,stdout=output,stderr=subprocess.PIPE)
+        try:
+            for raw in child.stderr:
+                line=raw.decode('utf-8','replace').strip()
+                if line.startswith('sample-error '):
+                    _,n,x=line.split()
+                    require(int(n)==len(error),'Incomplete frame trace.')
+                    error.append(int(x))
+                elif line and not line.startswith('frames ') and line!='audio':
+                    last=line[-340:]
+            require(child.wait()==0,last or 'The decoder could not compare the files.')
+            output.seek(0);report=json.load(output)
+        finally:
+            child.stderr.close()
+            if child.poll() is None:
+                child.terminate()
+                try:child.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    child.kill();child.wait()
+    v=report['video']
+    require(report['schema']==1 and v['frames']==len(error)>0 and v['squaredError']==sum(error),'Invalid picture totals.')
+    return report,error
+
+def run(controls,candidate,reader=compare):
+    sources=[Path(p).resolve(strict=True) for p in [*controls,candidate]]
+    before=[stamp(f) for f in sources]
+    require(len(set(x[:2] for x in before))==len(sources),'Use distinct files for the candidate and every independent Adobe render.')
+    last=len(controls)
+    indices=list(itertools.combinations(range(last),2))+[(i,last) for i in range(last)]
+    summaries=[]
+    limit=array.array('Q');largest=array.array('Q')
+    top=[0,0,0];peak=[0,0,0];matches=[]
+    colors=True;audio=True
+    for k,(i,j) in enumerate(indices,1):
+        label=lambda n:'candidate' if n==last else 'reference'+str(n+1)
+        left,right=label(i),label(j)
+        print(f'Pair {k}/{len(indices)} · {left} and {right}',file=sys.stderr,flush=True)
+        report,errors=reader(sources[i],sources[j])
+        v=report['video'];a=report['audio']
+        if not limit:
+            limit=array.array('Q',[0])*len(errors)
+            largest=array.array('Q',[0])*len(errors)
+        require(len(limit)==len(errors),'Inconsistent frame counts across comparisons.')
+        colors=colors and bool(v['matchingTags'])
+        sound=a['status'] in ('silent','identical')
+        audio=audio and sound
+        p=[x['maxDifference'] for x in v['planes']]
+        require(len(p)==3,'Expected native Y, Cb and Cr planes.')
+        isTest=j==last
+        bounds,counters=(largest,peak) if isTest else (limit,top)
+        for n,value in enumerate(errors):
+            if value>bounds[n]:bounds[n]=value
+        for n,value in enumerate(p):
+            counters[n]=max(counters[n],value)
+        if isTest and report['exact']:matches.append(left)
+        summaries.append(dict(left=left,right=right,exact=report['exact'],exactFrames=v['exactFrames'],
+            matchingColorTags=v['matchingTags'],meanSSIM=v['meanSSIM'],minimumSSIM=v['minimumSSIM'],
+            squaredError=v['squaredError'],peakByPlane=p,audioStatus=a['status']))
+    require(before==[stamp(f) for f in sources],'An input changed during the comparison. Repeat it after the exports finish.')
+    return judge(len(controls),limit,largest,top,peak,colors,audio,matches,summaries)
+
+def judge(count,limit,largest,top,peak,colors,audio,matches,pairs):
+    require(count>0 and len(limit)==len(largest)>0,'No complete comparisons.')
+    stable=changed=outside=0
+    first=worst=None
+    extra=0
+    for i,(allowed,measured) in enumerate(zip(limit,largest)):
+        if not allowed:
+            stable+=1
+            changed+=measured>0
+        if measured>allowed:
+            outside+=1
+            if first is None:first=i
+            if measured-allowed>extra:
+                extra=measured-allowed;worst=i
+    peaks=all(a<=b for a,b in zip(peak,top))
+    passed=colors and audio and outside==0 and peaks
+    status=('exact' if count==len(matches) else 'within_observed_spread') if passed else 'review'
+    return dict(schema=1,status=status,passed=passed,references=count,frames=len(limit),
+        exactReferences=matches,framesWithZeroAllowance=stable,changesWithZeroAllowance=changed,
+        framesOutsideAllowance=outside,firstFrameOutside=first,largestExcessFrame=worst,
+        peakWithinAllowance=peaks,maximumReferenceChangeYUV=top,maximumCandidateChangeYUV=peak,
+        matchingColorTags=colors,matchingDecodedAudio=audio,pairs=pairs)
+
+def main():
+    cli=argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('reference',type=Path)
+    cli.add_argument('candidate',type=Path)
+    cli.add_argument('--repeat',type=Path,action='append',default=[],help='Additional independent Adobe render. Repeat this flag once per control.')
+    cli.add_argument('--report',type=Path,help='Optional new JSON file. Existing files are left in place.')
+    cli.add_argument('--exact',action='store_true',help='Require the candidate to match all references exactly.')
+    args=cli.parse_args()
+    require(args.report is None or not os.path.lexists(args.report),'Choose an unused report filename.')
+    result=run([args.reference,*args.repeat],args.candidate)
+    if args.exact and result['status']!='exact':
+        result.update(passed=False,status='review',exactRequired=True)
+    text=json.dumps(result,indent=2,allow_nan=False)+'\n'
+    if args.report:
+        with args.report.open('x') as out:out.write(text)
+    sys.stdout.write(text)
+    return 0 if result['passed'] else 3
+if __name__=='__main__':
+    try:sys.exit(main())
+    except KeyboardInterrupt:sys.exit(130)
+    except (KeyError,IndexError,TypeError,ValueError,OSError,OverflowError,subprocess.SubprocessError) as problem:
+        print('Check incomplete. '+str(problem),file=sys.stderr);sys.exit(1)

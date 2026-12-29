@@ -1,0 +1,467 @@
+namespace bloodstream
+
+// The host owns one of these per render. No global job, pixels or audio cache.
+// Explicit fixed-width C ABI. A zero return always stops the host adapter.
+@repr(C)
+pub struct Stream {
+    width: i64 = 0
+    height: i64 = 0
+    fps: i64 = 0
+    scale: i64 = 0
+    frames: i64 = 0
+    sample_rate: i64 = 0
+    channels: i64 = 0
+    mbps: i64 = 0
+    video_bps: i64 = 0
+    audio_bps: i64 = 0
+    key_interval: i64 = 0
+    total_samples: i64 = 0
+    next_picture: i64 = 0
+    next_sample: i64 = 0
+    present_time: i64 = 0
+    present_step: i64 = 0
+    requested_samples: i64 = 0
+    audio_start: i64 = 0
+    state: i64 = 0
+    sequence_pts: i64 = 0
+    sequence_mask: i64 = 0
+    decode_time: i64 = 0
+    reordered: i64 = 0
+}
+
+priv fn boundary(s: Stream, index: i64) -> i64 {
+    if s.channels == 0 { return 0 }
+    let t = index * s.scale
+    let seconds = t / s.fps
+    let remainder = t % s.fps
+    seconds * s.sample_rate + (remainder * s.sample_rate + s.fps / 2) / s.fps
+}
+
+priv fn start(mut s: Stream) -> bool {
+    if s.state != 0 || s.next_picture != 0 || s.next_sample != 0 { return false }
+    if s.width < 16 || s.width > 8192 || s.height < 16 || s.height > 8192 ||
+        s.width * s.height > 35389440 || s.width % 2 != 0 || s.height % 2 != 0 { return false }
+    if s.scale < 1 || s.scale > 10000000 || s.fps < s.scale || s.fps > s.scale * 120 { return false }
+    if s.mbps < 1 || s.mbps > 500 || s.frames < 1 || s.frames > 100000000 { return false }
+    if s.channels < 0 || s.channels > 2 { return false }
+    if s.channels == 0 {
+        s.sample_rate = 0
+    } else if s.sample_rate != 48000 && s.sample_rate != 44100 {
+        return false
+    }
+    s.video_bps = s.mbps * 1000000
+    s.audio_bps = if s.channels == 0 { 0 } else if s.channels == 1 { 96000 } else if s.mbps >= 50 { 320000 } else { 192000 }
+    s.key_interval = (2 * s.fps + s.scale / 2) / s.scale
+    s.total_samples = boundary(s, s.frames)
+    s.state = 1
+    true
+}
+
+priv fn advance(mut s: Stream, index: i64, repetitions: i64) -> bool {
+    if s.state != 1 || index != s.next_picture || repetitions < 1 || repetitions > s.frames - index { return false }
+    s.present_time = index * s.scale
+    s.present_step = s.scale
+    s.next_picture += repetitions
+    s.requested_samples = boundary(s,s.next_picture) - s.next_sample
+    if s.requested_samples < 0 { s.requested_samples = 0 }
+    true
+}
+
+priv fn picture(mut s: Stream, index: i64, repetitions: i64, stride: i64, bytes: i64) -> bool {
+    if s.state != 1 || stride < s.width * 4 || stride > 1048576 || bytes < (s.height - 1) * stride + s.width * 4 { return false }
+    advance(mut s,index,repetitions)
+}
+
+priv fn fits(stride: i64, minimum: i64) -> bool {
+    (stride >= minimum && stride <= 1048576) || (stride <= -minimum && stride >= -1048576)
+}
+
+// Premiere can hand the exporter its two finished 709 planes. These
+// rows contain interleaved Cb and Cr and must span the full image width.
+@export("be_stream_valid_nv12")
+pub fn valid_nv12(width: i64, y: i64, uv: i64) -> i32 {
+    if width >= 16 && width <= 8192 && width % 2 == 0 && fits(y,width) && fits(uv,width) { 1 } else { 0 }
+}
+
+@export("be_stream_nv12")
+pub fn nv12_frame(mut s: Stream, index: i64, count: i64, y: i64, uv: i64) -> i32 {
+    if s.state != 1 || valid_nv12(s.width,y,uv) != 1 { return 0 }
+    if advance(mut s,index,count) { 1 } else { 0 }
+}
+
+test "NV12 accepts padded and negative pitches and refuses short UV rows" {
+    let s = Stream { width: 3840, height: 2160, fps: 30, scale: 1, frames: 3, mbps: 76 }
+    assert start(mut s)
+    assert nv12_frame(mut s,0,1,3840,1920) == 0
+    assert nv12_frame(mut s,1,1,3840,3840) == 0
+    assert nv12_frame(mut s,0,2,3904,3840) == 1
+    assert nv12_frame(mut s,2,1,-3840,-3904) == 1
+    assert end_stream(mut s)
+}
+
+@export("be_stream_i420")
+pub fn planar_frame(mut s: Stream, index: i64, count: i64, y: i64, cb: i64, cr: i64) -> i32 {
+    if s.state != 1 || valid420(s.width,y,cb,cr) != 1 { return 0 }
+    if advance(mut s,index,count) { 1 } else { 0 }
+}
+
+// Only use repetitions explicitly reported for the rendered output. Bound
+// each batch to keep PCM, cancellation and video progress close together.
+// Hosts that leave repeatCount at zero have delivered one frame.
+@export("be_stream_hold")
+pub fn hold(reported: i64, remaining: i64) -> i64 {
+    if remaining <= 0 { return 0 }
+    if reported <= 1 { return 1 }
+    let block: i64 = if reported > 4 { 4 } else { reported }
+    if block > remaining { remaining } else { block }
+}
+
+test "bounded holds keep fractional sound in sync and clip the last block" {
+    let s = Stream { width: 640, height: 360, fps: 30000, scale: 1001, frames: 7,
+        sample_rate: 48000, channels: 2, mbps: 15 }
+    assert start(mut s)
+    assert hold(0,7) == 1 && hold(-1,7) == 1
+    assert hold(5,0) == 0
+    assert planar_frame(mut s,0,hold(200,7),640,320,320) == 1
+    assert s.next_picture == 4 && s.requested_samples == 6406
+    assert sound(mut s,0,6406)
+    assert planar_frame(mut s,4,4,640,320,320) == 0
+    assert planar_frame(mut s,4,hold(200,3),640,320,320) == 1
+    assert s.present_time == 4004 && s.requested_samples == 4805
+    assert sound(mut s,6406,4805)
+    assert end_stream(mut s)
+}
+
+priv fn sound(mut s: Stream, index: i64, count: i64) -> bool {
+    if s.state != 1 || s.channels == 0 || count <= 0 || count > s.total_samples - s.next_sample || index != s.next_sample { return false }
+    s.audio_start = index
+    s.next_sample += count
+    s.requested_samples = boundary(s,s.next_picture) - s.next_sample
+    if s.requested_samples < 0 { s.requested_samples = 0 }
+    true
+}
+
+// Host time stamps and video frames can be expressed on two different grids.
+// A different audio boundary is valid only when it is a whole-sample neighbor
+// of the declared duration AND no more than one sample from the frame clock.
+@export("be_stream_endpoint")
+pub fn host_endpoint(target: i64, samples: i64, ticks: i64, scale: i64, hz: i64) -> i32 {
+    if target < 1 || samples < 1 || ticks <= 0 || ticks > 2147483647 || scale < 1 || scale > 4294967295 { return 0 }
+    if hz != 44100 && hz != 48000 { return 0 }
+    let duration = ticks * hz
+    let lo = duration / scale
+    let hi = (duration + scale - 1) / scale
+    if samples != lo && samples != hi { return 0 }
+    if samples < target - 1 || samples - 1 > target { return 0 }
+    1
+}
+
+test "a detached output can differ only by a quantized sample at its end" {
+    assert host_endpoint(145746,145745,93277,30720,48000) == 1
+    assert host_endpoint(145746,145746,93277,30720,48000) == 1
+    assert host_endpoint(74074,74073,47407,30720,48000) == 1
+    assert host_endpoint(82560,82559,52838,30720,48000) == 1
+    assert host_endpoint(48849,48848,31263,30720,48000) == 1
+    assert host_endpoint(67267,67268,43051,30720,48000) == 1
+    assert host_endpoint(96000,95999,2,1,48000) == 0
+    assert host_endpoint(145747,145745,93277,30720,48000) == 0
+    assert host_endpoint(145746,145745,0,0,48000) == 0
+}
+
+// A host may render one more picture when the declared range ends a
+// fraction of a single host tick after a video boundary. The audio extent
+// is independent and must still cover the full declared time span.
+@export("be_stream_tail_frame")
+pub fn tail_frame(frames: i64, fps: i64, scale: i64, ticks: i64, timebase: i64) -> i32 {
+    if frames <= 0 || frames >= 100000000 || scale <= 0 || scale > 10000000 { return 0 }
+    if fps < scale || fps > scale * 120 || ticks <= 0 || ticks > 2147483647 || timebase < 1 || timebase > 4294967295 { return 0 }
+    let top = ticks * fps
+    let bottom = scale * timebase
+    if top / bottom != frames || top % bottom == 0 || top % bottom >= fps { return 0 }
+    1
+}
+
+test "the fractional last picture is authorized only by a sub-tick overhang" {
+    assert tail_frame(71,24000,1001,90971,30720) == 1
+    assert tail_frame(71,24000,1001,90970,30720) == 0
+    assert tail_frame(71,24000,1001,90972,30720) == 0
+    assert tail_frame(72,24000,1001,90971,30720) == 0
+    assert tail_frame(60,30,1,2,1) == 0
+}
+
+priv fn end_stream(mut s: Stream) -> bool {
+    if s.state != 1 || s.next_picture != s.frames || s.next_sample != s.total_samples { return false }
+    if s.reordered != 0 && (s.sequence_pts != s.frames || s.sequence_mask != 0) { return false }
+    s.state = 2
+    true
+}
+
+@export("be_stream_start")
+pub fn open_render(mut s: Stream) -> i32 { if start(mut s) { 1 } else { 0 } }
+
+@export("be_stream_video")
+pub fn render_frame(mut s: Stream, index: i64, count: i64, stride: i64, bytes: i64) -> i32 {
+    if picture(mut s,index,count,stride,bytes) { 1 } else { 0 }
+}
+
+@export("be_stream_audio")
+pub fn mix_audio(mut s: Stream, index: i64, count: i64) -> i32 {
+    if sound(mut s,index,count) { 1 } else { 0 }
+}
+
+@export("be_stream_finish")
+pub fn finish_render(mut s: Stream) -> i32 { if end_stream(mut s) { 1 } else { 0 } }
+
+test "Fractional frame rate never accumulates audio drift" {
+    let s = Stream { width: 3840, height: 2160, fps: 30000, scale: 1001,
+        sample_rate: 48000, channels: 2, mbps: 76, frames: 18000 }
+    assert start(mut s)
+    let i: i64 = 0
+    while i < 18000 {
+        assert picture(mut s,i,1,15360,33177600)
+        let cursor = s.next_sample
+        let count = s.requested_samples
+        assert count == 1601 || count == 1602
+        assert sound(mut s,cursor,count)
+        i += 1
+    }
+    assert end_stream(mut s)
+    assert s.next_sample == 28828800 && s.audio_bps == 320000
+    assert s.present_time == 17999 * 1001
+}
+
+test "Invalid stride, repetition overrun, gaps and truncated output are refused" {
+    let s = Stream { width: 1920, height: 1080, fps: 30, scale: 1, frames: 3, mbps: 15 }
+    assert start(mut s)
+    assert !picture(mut s,0,1,1920,8294400)
+    assert !picture(mut s,0,4,7680,8294400)
+    assert picture(mut s,0,2,7680,8294400)
+    assert !picture(mut s,1,1,7680,8294400)
+    assert !end_stream(mut s)
+    assert picture(mut s,2,1,7680,8294400)
+    assert end_stream(mut s)
+    assert !end_stream(mut s)
+}
+
+test "Planar buffers require three legal signed strides and exact order" {
+    let s = Stream { width: 3840, height: 2160, fps: 30, scale: 1, frames: 2, mbps: 76 }
+    assert start(mut s)
+    assert planar_frame(mut s,0,1,3840,1919,1920) == 0
+    assert planar_frame(mut s,0,1,3840,1920,1920) == 1
+    assert planar_frame(mut s,0,1,3840,1920,1920) == 0
+    assert planar_frame(mut s,1,1,-3904,-1920,-1920) == 1
+    assert end_stream(mut s)
+}
+
+// Validate a host-approved source span. Its bounds must describe one complete
+// unscaled cut. No rounding, guessed in points, overlap or implicit filler.
+@export("be_stream_cut")
+pub fn cut_length(tick: i64, next: i64, stop: i64, a: i64, b: i64, first: i64, last: i64) -> i64 {
+    if tick < 1 || next < 0 || a != next || b <= a || b > stop || first < 0 || last <= first { return 0 }
+    if a % tick != 0 || b % tick != 0 || first % tick != 0 || last % tick != 0 { return 0 }
+    if last - first != b - a { return 0 }
+    let n = (b - a) / tick
+    if n > 100000000 || last / tick > 100000000 { return 0 }
+    n
+}
+
+// Compressed samples still run through the same picture and sound clock.
+// All times are in frames. The first picture of each segment must be a
+// verified independent IDR. Every later access unit must arrive exactly once.
+@export("be_stream_packet")
+pub fn copy_frame(mut s: Stream, out_index: i64, expected: i64, actual: i64, duration: i64, need_sync: i32, idr: i32) -> i32 {
+    if expected < 0 || actual != expected || duration != 1 { return 0 }
+    if need_sync != 0 && idr != 1 { return 0 }
+    if advance(mut s,out_index,1) { 1 } else { 0 }
+}
+
+// Map a sample from a closed, reordered source span to movie time.
+// The source must have a two-frame decode lead proven by the importer.
+// All pictures stay inside this one cut, including the last B pictures.
+// The existing output clock then checks for repeats and missing slots.
+@export("be_stream_closed_pts")
+pub fn closed_pts(first: i64, stop: i64, at: i64, dts: i64, pts: i64, duration: i64, lead: i64, output: i64, idr: i32) -> i64 {
+    if first < 0 || stop <= first || stop > 100000000 || at < first || at >= stop { return -1 }
+    if dts != at || duration != 1 || lead != 2 || pts < lead || pts >= stop + lead { return -1 }
+    let shown = pts - lead
+    if shown < first || pts < dts || (at == first && (idr != 1 || shown != first)) { return -1 }
+    if output < at - first || output >= 100000000 { return -1 }
+    let base = output - (at - first)
+    if base > 100000000 - (stop - first) { return -1 }
+    base + (shown - first)
+}
+
+test "closed B picture cuts require an IDR and every timestamp inside the span" {
+    assert closed_pts(60,120,60,60,62,1,2,0,1) == 0
+    assert closed_pts(60,120,61,61,66,1,2,1,0) == 4
+    assert closed_pts(60,120,63,63,63,1,2,3,0) == 1
+    assert closed_pts(0,60,0,0,2,1,2,60,1) == 60
+    assert closed_pts(0,60,59,59,60,1,2,119,0) == 118
+    assert closed_pts(60,120,60,60,62,1,2,0,0) == -1
+    assert closed_pts(60,120,60,60,63,1,2,0,1) == -1
+    assert closed_pts(60,120,61,61,61,1,2,1,0) == -1
+    assert closed_pts(60,120,118,118,122,1,2,58,0) == -1
+    assert closed_pts(60,120,61,60,65,1,2,1,0) == -1
+    assert closed_pts(60,120,61,61,65,2,2,1,0) == -1
+    assert closed_pts(60,120,60,60,61,1,1,0,1) == -1
+    assert closed_pts(60,120,63,63,62,1,2,3,0) == -1
+    assert closed_pts(0,60,0,0,2,1,2,99999999,1) == -1
+    assert closed_pts(0,60,0,0,9223372036854775807,1,2,1,1) == -1
+}
+
+// BAV2 is a single continuous encode. Decode order drives progress and
+// PCM. Only the timestamp supplied to the video writer is reordered.
+// Reject duplicates, missing PTS and decode lead changes without a frame list.
+@export("be_stream_reordered")
+pub fn reordered_frame(mut s: Stream, index: i64, pts: i64, idr: i32) -> i32 {
+    if s.state != 1 || s.next_picture != index || pts < s.sequence_pts || pts >= s.frames { return 0 }
+    if index == 0 && (idr != 1 || pts != 0) { return 0 }
+    if index > 0 && s.reordered == 0 { return 0 }
+    let lead: i64 = if s.frames > 2 { 2 } else { s.frames - 1 }
+    if pts < index - lead || pts - s.sequence_pts >= 32 { return 0 }
+    let offset = pts - s.sequence_pts
+    let bit: i64 = 1
+    while offset > 0 {
+        bit *= 2
+        offset -= 1
+    }
+    if (s.sequence_mask / bit) % 2 != 0 { return 0 }
+    if !advance(mut s,index,1) { return 0 }
+    s.present_time = pts * s.scale
+    s.decode_time = (index - lead) * s.scale
+    s.reordered = 1
+    s.sequence_mask += bit
+    while s.sequence_mask % 2 == 1 {
+        s.sequence_mask /= 2
+        s.sequence_pts += 1
+    }
+    1
+}
+
+test "ordered decode with B pictures preserves the frame and audio grids" {
+    let s = Stream { width: 640, height: 360, fps: 30000, scale: 1001, frames: 5,
+        mbps: 76, sample_rate: 48000, channels: 2 }
+    assert start(mut s)
+    assert reordered_frame(mut s,0,1,1) == 0
+    assert reordered_frame(mut s,0,0,0) == 0
+    assert reordered_frame(mut s,0,0,1) == 1
+    assert s.decode_time == -2002 && s.present_time == 0
+    assert s.requested_samples == 1602
+    assert sound(mut s,0,1602)
+    assert reordered_frame(mut s,1,5,0) == 0
+    assert reordered_frame(mut s,1,4,0) == 1
+    assert s.decode_time == -1001 && s.present_time == 4004
+    assert s.requested_samples == 1601
+    assert reordered_frame(mut s,2,4,0) == 0
+    assert reordered_frame(mut s,2,0,0) == 0
+    assert reordered_frame(mut s,2,2,0) == 1
+    assert !end_stream(mut s)
+    assert reordered_frame(mut s,3,1,0) == 1
+    assert reordered_frame(mut s,4,3,0) == 1
+    assert s.sequence_pts == 5 && s.sequence_mask == 0
+    assert sound(mut s,1602,6406)
+    assert end_stream(mut s)
+}
+
+test "one and two frame jobs bound the decode lead" {
+    let a = Stream { width: 640, height: 360, fps: 30, scale: 1, frames: 1, mbps: 15 }
+    assert start(mut a)
+    assert reordered_frame(mut a,0,0,1) == 1
+    assert a.decode_time == 0 && end_stream(mut a)
+    let b = Stream { width: 640, height: 360, fps: 30, scale: 1, frames: 2, mbps: 15 }
+    assert start(mut b)
+    assert reordered_frame(mut b,0,0,1) == 1
+    assert b.decode_time == -1
+    assert reordered_frame(mut b,1,1,0) == 1
+    assert end_stream(mut b)
+}
+
+test "host reuse requires exact, contiguous, normal speed frame ranges" {
+    assert cut_length(10,50,400,50,150,200,300) == 10
+    assert cut_length(10,50,400,60,150,200,290) == 0
+    assert cut_length(10,50,400,50,150,201,301) == 0
+    assert cut_length(10,50,400,50,150,100,300) == 0
+    assert cut_length(10,50,400,50,450,0,400) == 0
+    assert cut_length(0,50,400,50,150,0,100) == 0
+}
+
+test "packet reuse rejects missing sync, wrong order and nonuniform duration" {
+    let s = Stream { width: 640, height: 360, fps: 30, scale: 1, frames: 2, mbps: 15 }
+    assert start(mut s)
+    assert copy_frame(mut s,0,80,80,1,1,0) == 0
+    assert copy_frame(mut s,0,80,81,1,1,1) == 0
+    assert copy_frame(mut s,0,80,80,1,1,1) == 1
+    assert copy_frame(mut s,1,81,81,2,0,0) == 0
+    assert copy_frame(mut s,1,81,81,1,0,0) == 1
+    assert end_stream(mut s)
+}
+
+@export("be_stream_valid420")
+pub fn valid420(width: i64, y: i64, cb: i64, cr: i64) -> i32 {
+    if width >= 16 && width <= 8192 && width % 2 == 0 && fits(y,width) && fits(cb,width/2) && fits(cr,width/2) { 1 } else { 0 }
+}
+
+// The segment graph must be a single compositor -> clip -> media path.
+// The export wrapper is non-opaque. Every source path must be fully opaque.
+// Reject any new flags until their meaning has been reviewed.
+@export("be_stream_node")
+pub fn plain_node(depth: i64, wrapper: i64, flags: i64, inputs: i64, operators: i64, offset: i64) -> i32 {
+    if depth < 0 || depth > 2 || operators != 0 || offset != 0 { return 0 }
+    if wrapper < 0 || wrapper > 1 || flags != 85 - wrapper { return 0 }
+    let required: i64 = if depth == 2 { 0 } else { 1 }
+    if inputs == required { 1 } else { 0 }
+}
+
+// A segment offset is relative to the untrimmed source, independent of
+// the clip object used to draw it. Require the entire segment to fit.
+@export("be_stream_span")
+pub fn plain_span(tick: i64, cursor: i64, end: i64, a: i64, z: i64, offset: i64, duration: i64) -> i64 {
+    if tick < 1 || a < 0 || z <= a || offset < 0 || offset >= duration { return 0 }
+    if z - a > duration - offset || duration % tick != 0 { return 0 }
+    cut_length(tick,cursor,end,a,z,offset,offset + (z-a))
+}
+
+test "only one neutral track and one opaque picture source are eligible" {
+    assert plain_node(0,1,84,1,0,0) == 1
+    assert plain_node(1,0,85,1,0,0) == 1
+    assert plain_node(2,0,85,0,0,0) == 1
+    assert plain_node(0,0,85,2,0,0) == 0
+    assert plain_node(0,0,85,1,1,0) == 0
+    assert plain_node(1,0,84,1,0,0) == 0
+    assert plain_node(1,0,85,1,0,1) == 0
+    assert plain_node(2,0,85,1,0,0) == 0
+    assert plain_node(2,0,213,0,0,0) == 0
+}
+
+test "zero-copy cuts reject gaps, subframes and overflowing source positions" {
+    let t: i64 = 8467200000
+    let n = 3600 * t
+    assert plain_span(t,0,5*n,0,n,n,5*n) == 3600
+    assert plain_span(t,n,5*n,n,2*n,0,5*n) == 3600
+    assert plain_span(t,0,5*n,0,n,n+1,5*n) == 0
+    assert plain_span(t,0,5*n,0,n,5*n,5*n) == 0
+    assert plain_span(t,0,5*n,0,n,5*n-t,5*n) == 0
+    assert plain_span(t,0,5*n,t,n,n,5*n) == 0
+    assert plain_span(1,0,99,0,99,9223372036854775806,9223372036854775807) == 0
+}
+
+// Automatic mode is conservative. A proxy-only smart-render list does
+// not establish the clip identity required for independent pixel checks.
+// The exporter must separately validate every graph node, file and witness.
+@export("be_stream_can_match")
+pub fn can_match(start: i64, importer: i64, cuts: i64, files: i64, output_lut: i32) -> i32 {
+    if start != 0 || importer < 1 || importer > 2147483647 || output_lut != 0 { return 0 }
+    if cuts < 1 || cuts > 256 || files < 1 || files > 32 || files > cuts { return 0 }
+    1
+}
+
+test "only a bounded fully identified sequence can switch to the match path" {
+    assert can_match(0,77,5,2,0) == 1
+    assert can_match(0,77,256,32,0) == 1
+    assert can_match(1,77,5,2,0) == 0
+    assert can_match(0,77,5,2,1) == 0
+    assert can_match(0,0,5,2,0) == 0
+    assert can_match(0,77,5,6,0) == 0
+    assert can_match(0,77,257,2,0) == 0
+    assert can_match(0,77,256,33,0) == 0
+}

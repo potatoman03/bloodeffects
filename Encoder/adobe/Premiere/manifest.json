@@ -1,0 +1,98 @@
+{
+  "id": "local.bloodencoder.send",
+  "name": "Blood Encoder",
+  "version": "0.10.0",
+  "manifestVersion": 5,
+  "main": "index.js",
+  "host": {
+    "app": "premierepro",
+    "minVersion": "25.6.0"
+  },
+  "entrypoints": [
+    {
+      "type": "command",
+      "id": "nativeAuto",
+      "label": {
+        "default": "Automatic full sequence · Adobe AAC…"
+      }
+    },
+    {
+      "type": "command",
+      "id": "sendProject",
+      "label": {
+        "default": "Send saved project to Blood Encoder…"
+      }
+    },
+    {
+      "type": "command",
+      "id": "reviseMarked",
+      "label": {
+        "default": "Render In/Out for Blood revision…"
+      }
+    },
+    {
+      "type": "command",
+      "id": "freshH264",
+      "label": {
+        "default": "Fresh H.264 from saved project…"
+      }
+    },
+    {
+      "type": "command",
+      "id": "freshMarked",
+      "label": {
+        "default": "Fresh H.264 from In to Out in Blood Encoder…"
+      }
+    },
+    {
+      "type": "command",
+      "id": "nativeRender",
+      "label": {
+        "default": "Render full sequence with effects · Adobe AAC…"
+      }
+    },
+    {
+      "type": "command",
+      "id": "nativeMatch",
+      "label": {
+        "default": "Match full sequence · cuts only · Adobe AAC…"
+      }
+    },
+    {
+      "type": "command",
+      "id": "nativeOriginal",
+      "label": {
+        "default": "Reuse original H.264 · independent cuts · Adobe AAC…"
+      }
+    },
+    {
+      "type": "command",
+      "id": "nativeFast",
+      "label": {
+        "default": "Fast full sequence · cuts only · Adobe AAC…"
+      }
+    },
+    {
+      "type": "command",
+      "id": "nativeLocal",
+      "label": {
+        "default": "Fast full sequence · cuts only · Apple AAC…"
+      }
+    },
+    {
+      "type": "command",
+      "id": "nativePicture",
+      "label": {
+        "default": "Render full sequence with effects · Apple AAC…"
+      }
+    }
+  ],
+  "requiredPermissions": {
+    "launchProcess": {
+      "schemes": [
+        "bloodencoder"
+      ]
+    },
+    "localFileSystem": "request"
+  }
+}

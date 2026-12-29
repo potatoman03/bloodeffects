@@ -1,0 +1,34 @@
+{
+  "worker": "CompositionRun",
+  "returncode": 0,
+  "started": "2026-12-29T04:51:04.875210+00:00",
+  "macos": "26.4.1",
+  "samples": 24726,
+  "wall_seconds": 261.702153,
+  "peak": {
+    "processes": 5,
+    "tree_rss": 2348072960,
+    "tree_footprint": 2801453296,
+    "main_rss": 10747904,
+    "main_footprint": 4456952,
+    "main_lifetime_footprint": 4473336,
+    "disk_read": 2245615616,
+    "disk_write": 1580134400,
+    "logical_write": 1782027219
+  },
+  "units": "bytes except process count",
+  "scope": "Main process, dedicated Adobe audio sessions and their descendants. Samples at 10 ms and audio session discovery at about 100 ms. Shared pages may count twice. Excludes external services.",
+  "adobe_audio": [
+    {
+      "first": 1798519871.712252,
+      "last": 1798519874.386524,
+      "peak": 1139608864
+    },
+    {
+      "first": 1798519875.28751,
+      "last": 1798519880.450072,
+      "peak": 1108036968
+    }
+  ],
+  "disk_scope": "Sum of the largest sampled Darwin disk and logical write counters per observed process. Includes metadata and non-media I/O. Short-lived processes and activity after the last poll may be missed."
+}

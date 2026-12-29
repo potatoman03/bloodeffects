@@ -1,0 +1,74 @@
+// A private file carries the result because DoScript on this host
+// returns a status code only. The project is never saved.
+(function(response) {
+    var out=new File(response);
+    out.encoding="UTF-8";
+    if(!out.open("w"))return;
+    try{
+        var report=(function(input){
+    var BLOOD_FRESH_VIDEO=true;
+@@read@@
+    function send(s){return encodeURIComponent(String(s));}
+    function reply(comp,plan){
+        var parts=plan.parts;
+        var list=["BEPLAN2",send(comp.name),comp.width,comp.height,comp.frameRate,plan.frames,parts.length,app.project.bitsPerChannel];
+        for(var j=0;j<parts.length;j++){
+            list.push(send(parts[j].file));
+            list.push(parts[j].spans.join(","));
+        }
+        return list.join("\n");
+    }
+    function which(p) {
+        var queue=p.renderQueue;
+        need(queue.numItems<=1,"Use a single composition in the Render Queue.");
+        if(queue.numItems==1){
+            var item=queue.item(1), comp=item.comp;
+            // Use the saved queue item's explicit start and length.
+            // This may differ from a work area edited after it was queued.
+            return comp;
+        }
+        var comp=null;
+        for(var n=1;n<=p.numItems;n++){
+            var candidate=p.item(n);
+            if(candidate instanceof CompItem){
+                need(!comp,"Put the composition you want in the Render Queue as its only item.");
+                comp=candidate;
+            }
+        }
+        need(comp,"The project has no composition.");
+        return comp;
+    }
+    var before=app.project, result="BEERROR\n"+send("The project could not be read."), owned=false;
+    if(before && (before.file || before.numItems || before.renderQueue.numItems || before.dirty))
+        return "BEBUSY";
+    var projectFile=new File(input);
+    app.beginSuppressDialogs();
+    try {
+        need(projectFile.exists,"The selected file is missing.");
+        var p=app.open(projectFile);
+        need(p && p.file && p.file.fsName==projectFile.fsName,"After Effects did not open the selected project.");
+        owned=true;
+        var c=which(p);
+        var queued=p.renderQueue.numItems==1?p.renderQueue.item(1):null;
+        var span=queued?selection(c,queued.timeSpanStart,queued.timeSpanDuration):null;
+        var plan=read(c,span);
+        result=reply(c,plan);
+    } catch(e) {
+        result="BEERROR\n"+send(e.toString());
+    } finally {
+        if(owned && app.project && app.project.file && app.project.file.fsName==projectFile.fsName &&
+           !app.project.renderQueue.rendering){
+            app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);
+        }
+        app.endSuppressDialogs(false);
+    }
+    return result;
+})(@@input@@);
+
+        out.write(report);
+    }catch(error){
+        out.write("BEERROR\n"+encodeURIComponent(error.toString()));
+    }finally{
+        out.close();
+    }
+})(@@reply@@);

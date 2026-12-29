@@ -1,0 +1,240 @@
+#!/opt/homebrew/bin/python3
+"""Attach the AME stereo mix to an unpublished AVAssetWriter movie.
+
+Only metadata and compressed audio are read or written. Both inputs are
+private files produced in this job. No in-place user-file editing API.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+import os, stat, subprocess as sp, tempfile
+from pathlib import Path
+FF='/opt/homebrew/bin/ffmpeg'
+MAX_TABLE=64*1024*1024
+
+def require(ok,reason='Unexpected table layout in the private MP4.'):
+    if not ok:raise ValueError(reason)
+
+def u(n,k=4):return n.to_bytes(k,'big')
+def num(buf,i,n=4):
+    require(i>=0 and i+n<=len(buf))
+    return int.from_bytes(buf[i:i+n],'big')
+def box(tag,payload):return u(len(payload)+8)+tag+payload
+def read(f,pos,n):
+    f.seek(pos)
+    raw=f.read(n)
+    require(len(raw)==n,'Incomplete private movie.')
+    return raw
+def write(f,pos,buf):
+    f.seek(pos)
+    if f.write(buf)!=len(buf):raise OSError('Could not finish the private MP4.')
+
+@dataclass(frozen=True)
+class Part:
+    key:bytes
+    start:int
+    pos:int
+    end:int
+    def size(self):return self.end-self.pos
+    def data(self,f):
+        require(self.size()<=MAX_TABLE)
+        return read(f,self.pos,self.size())
+def roots(f):
+    end=f.seek(0,2);cursor=0;result=[]
+    while cursor<end:
+        require(end-cursor>=8 and len(result)<24)
+        header=read(f,cursor,8)
+        size=num(header,0);k=8
+        if size==1:
+            size=num(read(f,cursor+8,8),0,8);k=16
+        require(k<=size<=end-cursor)
+        result.append(Part(header[4:],cursor,cursor+k,cursor+size))
+        cursor+=size
+    return result
+def one(parts,tag):
+    selected=[p for p in parts if p.key==tag]
+    require(len(selected)==1)
+    return selected[0]
+
+def children(buf):
+    items=[];i=0
+    while i<len(buf):
+        n=num(buf,i)
+        require(n>=8 and n<=len(buf)-i and len(items)<128)
+        items.append((buf[i+4:i+8],buf[i+8:i+n]))
+        i+=n
+    return items
+def get(buf,tag):
+    items=[p for k,p in children(buf) if k==tag]
+    require(len(items)==1)
+    return items[0]
+def replace(buf,changes):
+    done=set();result=[]
+    for k,p in children(buf):
+        if k in changes:
+            require(k not in done);done.add(k)
+            result.append(changes[k])
+        else:result.append(box(k,p))
+    require(done==set(changes))
+    return b''.join(result)
+def clock(b):
+    require(b and b[0] in (0,1))
+    w=4+4*b[0]
+    hz=num(b,4+2*w);length=num(b,8+2*w,w)
+    require(hz>0 and length>0)
+    return hz,length
+def track(t,tag):
+    mdia=get(t,b'mdia')
+    require(get(mdia,b'hdlr')[8:12]==tag)
+    return mdia,get(mdia,b'minf')
+def patch(buf,i,value,w=4):
+    require(i>=0 and i+w<=len(buf) and 0<=value<1<<(w*8))
+    return buf[:i]+u(value,w)+buf[i+w:]
+
+def video_info(f):
+    parts=roots(f)
+    require(parts and parts[0].key==b'ftyp' and
+            all(x.key in {b'ftyp',b'moov',b'free',b'mdat',b'uuid',b'wide'} for x in parts))
+    index=one(parts,b'moov')
+    data=one(parts,b'mdat')
+    require(data.size()>5)
+    moov=index.data(f)
+    mvhd=get(moov,b'mvhd');scale,duration=clock(mvhd)
+    t=get(moov,b'trak');tkhd=get(t,b'tkhd')
+    require(tkhd and tkhd[0] in (0,1))
+    w=4+4*tkhd[0]
+    require(num(tkhd,4+2*w)==1 and num(tkhd,12+2*w,w)==duration)
+    mdia,minf=track(t,b'vide')
+    rate,length=clock(get(mdia,b'mdhd'))
+    stbl=get(minf,b'stbl')
+    require(get(stbl,b'stsd')[12:16]==b'avc1')
+    count=num(get(stbl,b'stsz'),8)
+    require(count>0 and length*scale==duration*rate)
+    return parts,index,moov,mvhd,scale,duration,count
+
+def audio_track(f,offset,duration,samples):
+    parts=roots(f)
+    media=one(parts,b'mdat')
+    raw=one(parts,b'moov').data(f)
+    t=get(raw,b'trak')
+    mdia,minf=track(t,b'soun')
+    hz,frames=clock(get(mdia,b'mdhd'))
+    packets=(samples+1023)//1024+1
+    require(hz==48000 and frames==packets*1024,'The AAC duration does not match the video.')
+    tkhd=get(t,b'tkhd')
+    require(tkhd and tkhd[0]==0 and num(tkhd,12)==1)
+    tkhd=patch(patch(tkhd,12,2),20,duration)
+    edit=get(get(t,b'edts'),b'elst')
+    require(len(edit)==20 and edit[:8]==u(0)+u(1) and edit[12:]==u(0)+u(65536))
+    edit=patch(edit,8,duration)
+    stbl=get(minf,b'stbl')
+    desc=get(stbl,b'stsd')
+    require(num(desc,4)==1 and desc[12:16]==b'mp4a' and num(desc,32,2)==2 and num(desc,40,4)==48000*65536)
+    off=get(stbl,b'stco')
+    chunk_count=num(off,4)
+    require(num(off,0)==0 and 0<chunk_count<=packets and len(off)==8+4*chunk_count)
+    stsc=get(stbl,b'stsc')
+    entries=num(stsc,4)
+    require(num(stsc,0)==0 and 0<entries<=chunk_count and len(stsc)==8+12*entries)
+    require(get(stbl,b'stts')==u(0)+u(1)+u(packets)+u(1024))
+    sz=get(stbl,b'stsz')
+    fixed=num(sz,4)
+    require(num(sz,0)==0 and num(sz,8)==packets and len(sz)==(12 if fixed else 12+4*packets))
+    # AAC-only files may contain many contiguous chunks. Prove that the
+    # sample sizes and all change points partition exactly one private
+    # media block before lifting its offsets to 64 bits for a UHD movie.
+    co64=bytearray(off[:8])
+    cursor=media.pos
+    sample=0
+    entry=0
+    count=0
+    for chunk in range(1,chunk_count+1):
+        if entry<entries and num(stsc,8+12*entry)==chunk:
+            count=num(stsc,12+12*entry)
+            require(num(stsc,16+12*entry)==1 and count>0)
+            entry+=1
+        require(count>0 and sample+count<=packets)
+        require(num(off,4+4*chunk)==cursor and media.pos<=cursor<media.end)
+        co64+=u(offset+cursor-media.pos,8)
+        if fixed:cursor+=count*fixed
+        else:
+            for j in range(sample,sample+count):
+                size=num(sz,12+j*4)
+                require(size>0 and size<=8191)
+                cursor+=size
+        sample+=count
+    require(entry==entries and cursor==media.end and sample==packets)
+    changes={b'stco':box(b'co64',co64)}
+    # Adobe describes one trailing AAC flush unit and no roll group.
+    # Check the muxer's recovery fields before omitting them.
+    if any(k in {b'sgpd',b'sbgp'} for k,p in children(stbl)):
+        require(get(stbl,b'sgpd')==bytes.fromhex('01000000 726f6c6c 00000002 00000001 ffff'))
+        require(get(stbl,b'sbgp')==u(0)+b'roll'+u(1)+u(packets)+u(1))
+        changes.update({b'sgpd':b'',b'sbgp':b''})
+    stbl=replace(stbl,changes)
+    minf=replace(minf,{b'stbl':box(b'stbl',stbl)})
+    mdia=replace(mdia,{b'minf':box(b'minf',minf)})
+    t=replace(t,{b'tkhd':box(b'tkhd',tkhd),b'edts':box(b'edts',box(b'elst',edit)),b'mdia':box(b'mdia',mdia)})
+    return box(b'trak',t),media
+
+def private(path,editing=False):
+    fd=os.open(path,(os.O_RDWR if editing else os.O_RDONLY)|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        s=os.fstat(fd)
+        require(stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==os.getuid() and s.st_size>0,
+                'Expected a private file owned by this export.')
+        require(not editing or os.stat(path.parent).st_mode & 0o077==0,'Video staging must be private.')
+        return os.fdopen(fd,'r+b' if editing else 'rb')
+    except BaseException:
+        os.close(fd)
+        raise
+
+def attach(video,aac,expected=None,stop=None):
+    """Modify only a disposable staging movie. The caller owns cleanup and publish."""
+    with private(video,True) as f,private(aac) as sound:
+        parts,index,moov,mvhd,scale,duration,count=video_info(f)
+        samples=(duration*48000+scale//2)//scale
+        require(0<samples<2**32-2048 and duration<2**32 and scale<2**31)
+        require(expected is None or expected==samples,'The picture and the host mix have different durations.')
+        with tempfile.TemporaryDirectory(dir=video.parent,prefix='.audio-') as work:
+            only=Path(work)/'mix.m4a'
+            # Build only the small AAC table. No invocation reopens video.
+            sp.run([FF,'-v','error','-nostdin','-xerror','-n','-f','aac','-protocol_whitelist','pipe','-i','pipe:0',
+                    '-map','0:a:0','-c:a','copy','-bsf:a','aac_adtstoasc','-map_metadata','-1',
+                    '-movie_timescale',str(scale),'-use_editlist','1',only],stdin=sound,timeout=max(60,10+samples//48000),check=True)
+            with private(only) as source:
+                if stop:stop()
+                end=parts[-1].end
+                adata=end+16
+                trak,media=audio_track(source,adata,duration,samples)
+                mvhd=patch(mvhd,len(mvhd)-4,3)
+                old=get(moov,b'trak')
+                new=box(b'moov',replace(moov,{b'mvhd':box(b'mvhd',mvhd),b'trak':box(b'trak',old)+trak}))
+                require(len(new)<MAX_TABLE)
+                # Reuse contiguous space even when the Adobe XMP box sits
+                # between the index and the remaining free area.
+                i=parts.index(index)+1;limit=index.end;keep=[]
+                while i<len(parts) and parts[i].key in (b'free',b'uuid'):
+                    after=parts[i]
+                    require(after.end-index.start<=2*MAX_TABLE)
+                    if after.key==b'uuid':keep.append(read(f,after.start,after.end-after.start))
+                    limit=after.end;i+=1
+                spare=limit-index.start-len(new)-sum(map(len,keep))
+                front=spare>=8 or spare==0
+                require(f.seek(0,2)==end and index.data(f)==moov,'Video changed before final assembly.')
+                write(f,end,u(1)+b'mdat'+u(media.size()+16,8))
+                source.seek(media.pos);left=media.size()
+                while left:
+                    if stop:stop()
+                    chunk=source.read(min(left,1024*1024))
+                    require(chunk and f.write(chunk)==len(chunk),'Incomplete AAC payload.')
+                    left-=len(chunk)
+                if front:
+                    write(f,index.start,new+b''.join(keep)+(box(b'free',bytes(spare-8)) if spare else b''))
+                else:
+                    write(f,adata+media.size(),new)
+                    write(f,index.start+4,b'free')
+                f.flush()
+                final=roots(f)
+                require(one(final,b"moov").data(f)==new[8:] and sum(x.key==b'mdat' for x in final)==2)
+                return dict(frames=count,samples=samples,videoWritten=0,audioBytes=media.size(),
+                            indexBytes=len(new),front=front and index.start<one(parts,b'mdat').start)

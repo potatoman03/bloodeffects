@@ -1,0 +1,17 @@
+Package {
+    name: "comparison"
+    version: "0.9.0"
+    entry: "comparison.main"
+    caps: [.Stdio, .Env]
+    ffi: Ffi {
+        symbols: ["compare_*"]
+        macos: Link {
+            c_sources: ["native/compare.c"]
+            include_dirs: ["build/headers"]
+            c_flags: ["-O3"]
+            libs: ["avcodec", "avformat", "avutil", "avfilter"]
+            frameworks: ["Accelerate"]
+            ld_flags: ["-L/opt/homebrew/lib"]
+        }
+    }
+}

@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Read a narrow subset of local Premiere Pro 27 projects without launching Adobe."""
+from __future__ import annotations
+import argparse
+import gzip
+import os
+from pathlib import Path
+import json
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from fractions import Fraction
+
+CLOCK = 254016000000
+ENGINE = Path(__file__).resolve().with_name("blood-encoder")
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+def only(items, label):
+    require(len(items) == 1, f"Expected one {label}, found {len(items)}")
+    return items[0]
+
+def bounds(text, label):
+    require(isinstance(text,str) and re.fullmatch(r"[0-9]{1,12}:[0-9]{1,12}",text),
+            "Expected two nonnegative integers in "+label)
+    return tuple(map(int,text.split(":")))
+
+def read_project(path, source_only=False, approved=None, timeline=None, expected=None):
+    # Do not extract members or follow network media references from a project.
+    with gzip.open(path, 'rb') as f:
+        data = f.read(32*1024*1024+1)
+    require(len(data) <= 32*1024*1024 and b'<!' not in data and b'\x00' not in data,
+            "Unsupported project encoding, declaration or project larger than 32 MiB")
+    root = ET.fromstring(data)
+    require(root.tag == "PremiereData", "Expected a Premiere project")
+    ids = {x.get('ObjectID'):x for x in root if x.get('ObjectID')}
+    require(len(ids)==sum(1 for x in root if x.get('ObjectID')), 'Duplicate object identifier')
+    def deref(n, rel, tag):
+        ref = n.find(rel)
+        require(ref is not None, f"Missing {rel}")
+        obj = ids.get(ref.get('ObjectRef'))
+        require(obj is not None and obj.tag==tag, f"Expected {tag} for {rel}")
+        return obj
+    seq = only(root.findall('Sequence'), 'sequence')
+    sources = {m.get('ObjectUID'):m for m in root.findall('Media')}
+    require(sources and None not in sources and len(sources)==len(root.findall('Media')),
+            'Missing or duplicate media identifiers')
+    vg = only(root.findall('VideoTrackGroup'), 'video track group')
+    frame = int(vg.findtext('TrackGroup/FrameRate'))
+    rect = vg.findtext('FrameRect')
+    require(rect and frame>0 and 'BT.709' in vg.findtext('OutputColorSpace','BT.709'),
+            'Only constant-rate SDR BT.709 timelines are accepted')
+    require(not any(x.tag.endswith(('TransitionTrackItem','Transition','CaptionTrackItem','GraphicTrackItem','VideoFilterComponent','SpeedKeyframe')) for x in root),
+            "Transitions, captions, graphics or filters require Adobe")
+    for node in root.iter():
+        if node.tag in ('AMM.CurrentSolo', 'Solo', 'IsSolo'):
+            require(node.text in (None, '[]','false','0'),'Solo tracks require Adobe')
+        if node.tag in ('Disabled','IsDisabled','IsMuted','Mute','Bypass','IsReversed','ProxyEnabled','Reversed','Locked','FrameBlend','TimeRemappingEnabled'):
+            require(node.text in (None,'0','false'), f'Unsupported clip or track state ({node.tag})')
+        if node.tag in ('PlaybackSpeed','Speed','TimeScale','AudioGain','SpeedRatio','Gain','TimeRemap','Keyframes','KeyframesData','Lumetri','LUTPath'):
+            raise ValueError('Speed, gain, keyframes or color processing require Adobe')
+    for fx in root.findall('AudioFilterComponent'):
+        require(fx.findtext('FilterMatchName')=='Internal Volume Stereo' and
+                fx.findtext('AudioComponent/Component/Intrinsic')=='true','Audio effects require Adobe')
+    for n in root.findall('AudioComponentParam'):
+        name=n.findtext('Name')
+        value=n.findtext('CurrentValue')
+        require(name in ('Balance','Mute','Level','Volume'),"Unknown audio control")
+        v={'Balance':0.5,'Level':0.177828}.get(name)
+        require((v is None and value is None) or
+                (v is not None and value is not None and abs(float(value)-v)<1e-6),
+                'Adjusted volume or pan requires Adobe')
+    def sequence(kind):
+        rows=[]
+        tracks=root.findall(kind+'ClipTrack')
+        require(1<=len(tracks)<=128, f'Unexpected {kind} track count')
+        members=root.findall(kind+'TrackGroup/TrackGroup/Tracks/Track')
+        # Real multiple-track projects must bind every track to the sequence.
+        # An unused or detached track cannot silently enter the output.
+        if members or len(tracks)>1:
+            uids={tr.get('ObjectUID') for tr in tracks}
+            require(None not in uids and len(uids)==len(tracks)==len(members) and
+                    uids=={ref.get('ObjectURef') for ref in members}, f'Unresolved {kind} tracks')
+        items=[]
+        occupied=0
+        for tr in tracks:
+            require(tr.find('ClipTrack') is not None,'Invalid track')
+            require(not tr.findall('ClipTrack/TransitionItems/TrackItems/TrackItem'),'Transitions require Adobe')
+            require(all(n.text in ('true','1') for n in tr.iter('Enabled')),'A disabled track needs Adobe')
+            parts=tr.findall('ClipTrack/ClipItems/TrackItems/TrackItem')
+            if parts:occupied+=1
+            items.extend(parts)
+        require(kind!='Audio' or occupied==1,'Mixing audio tracks requires Adobe')
+        refs={r.get('ObjectRef') for r in items}
+        require(items and None not in refs and len(refs)==len(items)==len(root.findall(kind+'ClipTrackItem'))
+                and len(items)<=10000,f'Missing or extra {kind} clips')
+        for ref in items:
+            item=ids.get(ref.get('ObjectRef'))
+            require(item is not None and item.tag==kind+'ClipTrackItem','Invalid track reference')
+            entry=item.find('ClipTrackItem')
+            require(all(n.text in ('true','1') for n in entry.iter('Enabled')),'A disabled clip needs Adobe')
+            timing=entry.find('TrackItem')
+            sub=deref(entry,'SubClip','SubClip')
+            clip=deref(sub,'Clip',kind+'Clip').find('Clip')
+            source=deref(clip,'Source',kind+'MediaSource')
+            uid=source.find('MediaSource/Media').get('ObjectURef')
+            require(uid in sources,'Clip has no matching media')
+            if kind=='Video':
+                effects=deref(entry,'ComponentOwner/Components','VideoComponentChain')
+                require(effects.findtext('DefaultMotion')=='true' and effects.findtext('DefaultOpacity')=='true'
+                    and not effects.findall('.//Component') and item.findtext('FrameRect')==rect and
+                    item.findtext('PixelAspectRatio','1,1')=='1,1','Motion, opacity, scaling or effects require Adobe')
+            times=[int(timing.findtext(k,'0')) for k in ('Start','End')]
+            times+=[int(clip.findtext(k,'0')) for k in ('InPoint','OutPoint')]
+            require(all(v>=0 and v%frame==0 for v in times),'Non-frame-aligned edit')
+            start,stop,first,last=[t//frame for t in times]
+            require(stop>start and stop-start==last-first,'Expected normal playback speed')
+            rows.append((start,stop,first,last,uid))
+        rows.sort(key=lambda row: row[0])
+        require(all(a==(rows[i-1][1] if i else 0) for i,(a,*_) in enumerate(rows)),
+                'Gaps or overlapping video layers require Adobe')
+        return rows
+    video=sequence('Video')
+    used=list(dict.fromkeys(row[4] for row in video))
+    require(len(used)<=1024 and len(video)<=10000, 'Project is too large for this adapter')
+    has_audio=sources[used[0]].find('AudioStream') is not None
+    if has_audio:
+        require(sequence('Audio')==video, 'Audio edits must follow the picture exactly')
+    else:
+        require(not root.findall('AudioClipTrackItem'),'Unexpected audio')
+    if expected is not None:
+        require(timeline is not None and bounds(expected,"sequence timing")==(video[-1][1],frame),
+                "Save the sequence with the same length and frame rate, then send it again")
+    if timeline is not None:
+        # Work only in sequence frames. Validate the saved edit first, then
+        # translate the intersection with each clip back to source frames.
+        # An excluded file must never be opened or requested for approval.
+        lo,hi=bounds(timeline,"the timeline range")
+        require(0<=lo<hi<=video[-1][1]<=100000000, "The range is outside the saved sequence")
+        if expected is not None:
+            require(all(n.text=='0' for n in seq.iter('MZ.ZeroPoint')),
+                    "Use a sequence starting at timecode zero")
+        selected=[]
+        for start,end,a,b,uid in video:
+            left,right=max(lo,start),min(hi,end)
+            if left<right:
+                selected.append((left-lo,right-lo,a+left-start,a+right-start,uid))
+        require(selected and selected[0][0]==0 and selected[-1][1]==hi-lo,"Incomplete selection")
+        video=selected
+        used=list(dict.fromkeys(row[4] for row in video))
+    paths={}
+    for uid in used:
+        media=sources[uid]
+        vs=deref(media,'VideoStream','VideoStream')
+        require(vs.findtext('FrameRect')==rect and str(frame)==vs.findtext('FrameRate') and
+                vs.findtext('OriginalImageOrientationType','1')=='1' and
+                'BT.709' in vs.findtext('OriginalColorSpace','BT.709'),
+                'Each original must match the SDR timeline geometry and frame rate')
+        require((media.find('AudioStream') is not None)==has_audio,'All files need the same audio format')
+        file=Path(media.findtext('ActualMediaFilePath') or media.findtext('FilePath') or '')
+        require(file.is_absolute() and file.suffix.lower() in ('.mp4','.mov','.m4v') and
+                '..' not in file.parts and not str(file).startswith('//') and
+                not any(ord(ch)<32 for ch in str(file)),'Project needs an absolute local media path')
+        paths[uid]=file
+    unique=list(dict.fromkeys(map(str,paths.values())))
+    if source_only:
+        return {'source':unique[0]} if len(unique)==1 else {'sources':unique}
+    if approved is not None:
+        require(set(map(Path,approved))==set(paths.values()),
+                'The linked media changed. Reopen the project.')
+    # Check every approved, distinct path in sequence. Keep the command
+    # short even on systems with long paths or a small argument limit.
+    lengths={}
+    def inspect(batch):
+        try:
+            rows=subprocess.check_output([str(ENGINE),'inspect']+[str(p) for a,p in batch],
+                                         text=True,env=dict(os.environ,BLOOD_UNCACHED_IO="1")).splitlines()
+        except subprocess.CalledProcessError as error:
+            index=len(error.output.splitlines()) if error.output else 0
+            raise ValueError('Cannot inspect '+batch[min(index,len(batch)-1)][0].name) from error
+        require(len(rows)==len(batch),'Incomplete media inspection')
+        for (asset,file),row in zip(batch,rows):
+            width,height,num,den,count,hz=map(int,row.split())
+            require(rect==f"0,0,{width},{height}" and den>0 and
+                    Fraction(num,den)==Fraction(CLOCK,frame),"Media geometry or timing mismatch")
+            require(bool(hz)==has_audio,"Audio stream mismatch")
+            lengths[asset]=(file,count)
+    batch=[]
+    size=0
+    for asset in dict.fromkeys(paths.values()):
+        require(asset.is_file(),'Project needs the original local MOV or MP4 media')
+        file=asset.resolve(strict=True)
+        require(file.suffix.lower() in ('.mp4','.mov','.m4v'),'Expected local media')
+        k=len(os.fsencode(file))+1
+        if batch and (len(batch)==128 or size+k>65536):
+            inspect(batch)
+            batch=[]
+            size=0
+        size+=k
+        batch.append((asset,file))
+    if batch:inspect(batch)
+    parts=[]
+    for _,_,a,b,uid in video:
+        file,n=lengths[paths[uid]]
+        require(0<=a<b<=n,'Clip extends outside the source')
+        if not parts or parts[-1]['source']!=str(file):
+            parts.append(dict(source=str(file),ranges=[]))
+        parts[-1]['ranges'].append(f'{a}:{b}')
+    for part in parts:part['ranges']=','.join(part['ranges'])
+    job=dict(name=seq.findtext('Name'),fps=str(Fraction(CLOCK,frame)),frames=video[-1][1],audio=has_audio)
+    if len(parts)==1:job.update(parts[0])
+    else:job['parts']=parts
+    return job
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('project',type=Path)
+    parser.add_argument('output',nargs='?',type=Path,help='New .mp4 file. Omit for inspection.')
+    parser.add_argument('--mode',choices=['cut','smart','h264','hevc'],default='cut')
+    reuse=parser.add_mutually_exclusive_group()
+    reuse.add_argument('--save-map',action='store_true',help='Save a reusable edit map on a single-source H.264 Main export')
+    reuse.add_argument('--recut',type=Path,metavar='PREVIOUS.mp4',help='Reuse a mapped export from the same source')
+    parser.add_argument('--local',action='store_true',help='Prefer a local APFS clone for a complete shot reorder. Use a regular recut for streaming.')
+    parser.add_argument('--mbps',type=int,default=24)
+    tuning=parser.add_mutually_exclusive_group()
+    tuning.add_argument('--cbr',action='store_true',help='Use constant bitrate with H.264 or HEVC')
+    tuning.add_argument('--profile',choices=['cbr','quality','main192','main320','cpu192','cpu320','parallel192','parallel320','ae192','pr320','ae-ame','pr-ame'],
+                        help='For optional Media Encoder audio use pr-ame. Parallel uses hardware and CPU. Main, CPU and Parallel include 48 kHz stereo AAC when audio is present.')
+    parser.add_argument('--source-only',action='store_true',help='Read the referenced path without probing the linked media')
+    parser.add_argument('--approved',action='append',help=argparse.SUPPRESS)
+    parser.add_argument('--timeline',metavar='FIRST:END',
+        help='Select a range of the saved sequence. Count frames from zero and exclude END.')
+    parser.add_argument('--expect-sequence',help=argparse.SUPPRESS)
+    args=parser.parse_args()
+    preset='cbr' if args.cbr else args.profile
+    if args.save_map and (args.mode!='h264' or preset not in ('main192','main320')):
+        parser.error('Choose --mode h264 and --profile main192 or main320 to save an edit map')
+    if args.local and args.mode!='cut':
+        parser.error('--local works with source quality or --recut')
+    if args.recut and (args.mode!='cut' or preset):
+        parser.error('A recut uses the bitrate and preset of the previous delivery')
+    if preset and args.mode not in ('h264','hevc'):
+        parser.error("Choose h264 or hevc for a video profile")
+    if preset in ('main192','main320','cpu192','cpu320','parallel192','parallel320','ae192','pr320','ae-ame','pr-ame') and args.mode!='h264':
+        parser.error("Main, CPU and Parallel presets require H.264")
+    if not (1 <= args.mbps <= 500):
+        parser.error("Use 1–500 Mbps")
+    try:
+        row=read_project(args.project,args.source_only,args.approved,args.timeline,args.expect_sequence)
+        print(json.dumps(row,ensure_ascii=False,indent=2),flush=True)
+        if args.output and not args.source_only:
+            require(not args.output.is_symlink(),'Refusing a symlink as the destination')
+            if args.save_map or args.recut:
+                require('parts' not in row,'Edit maps support just one source movie.')
+            if args.recut:
+                os.execv(ENGINE,[str(ENGINE),'recut',row['source'],str(args.recut.resolve(strict=True)),
+                                 str(args.output.resolve()),row['ranges']]+(['local'] if args.local else []))
+            program=ENGINE.with_name('blood-sound') if preset in ('pr-ame','ae-ame') else ENGINE
+            if 'parts' in row:
+                if args.local:print('Multiple sources. Writing a sequential MP4.',file=sys.stderr)
+                mode=args.mode+('+'+preset if preset else '')
+                cmd=[str(program),'assemble',mode,str(args.output.resolve()),str(args.mbps)]
+                for part in row['parts']:cmd.extend([part['source'],part['ranges']])
+                require(sum(len(os.fsencode(x))+1 for x in cmd)<160000, 'Too many file switches for one export')
+                os.execv(program,cmd)
+            cmd=[str(program),'master' if args.save_map else args.mode,row['source'],str(args.output.resolve())]
+            if args.mode!='cut':cmd.append(str(args.mbps))
+            os.execv(program,cmd+[row['ranges']]+(['local'] if args.local else [preset] if preset else []))
+    except (ValueError,OSError,EOFError,ET.ParseError,TypeError,KeyError,AttributeError,subprocess.SubprocessError) as exc:
+        sys.exit(f"Could not establish a cuts-only timeline. Use Premiere for this project. {exc}")
+if __name__=='__main__':main()

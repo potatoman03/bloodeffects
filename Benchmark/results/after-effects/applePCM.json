@@ -1,0 +1,131 @@
+{
+  "samplesPerChannel": 28798912,
+  "sha256": [
+    "861ecd1055534acf99b4e122ed687d5cdd45c1e092aca28621e41bffc52ec52c",
+    "c35231b594c8291f9e1c9c4d27651d31d5bbcbc8d2f97c80b18de924df863002",
+    "2fdac3711a3fe20450b437e403d2d71afa564b7d8e2dd60481b05b44dc80d79f",
+    "c1ec4d1799d43914893bb105da6011711ea3e37062a4c63e8d15d32d28acf449",
+    "b1277d88bf1ecb2fe9740e9a494371aafe5a4588879ff505cf01742a45fce25a",
+    "4f26e89c53f9cdbe597588cf3a5261a0644df6644ff5095ad3c728cfc3b257f5"
+  ],
+  "0-1": {
+    "peak": 5.960464477539063e-08,
+    "changed": 4080671,
+    "first": 167324,
+    "last": 28754879,
+    "rms": 1.7749685447745688e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "0-2": {
+    "peak": 5.960464477539063e-08,
+    "changed": 3604046,
+    "first": 119185,
+    "last": 28779455,
+    "rms": 1.6490990155418427e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "1-2": {
+    "peak": 5.960464477539063e-08,
+    "changed": 3614751,
+    "first": 119185,
+    "last": 28779455,
+    "rms": 1.674800185286044e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "0-3": {
+    "peak": 5.960464477539063e-08,
+    "changed": 3644126,
+    "first": 119185,
+    "last": 28779455,
+    "rms": 1.6601095715752452e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "1-3": {
+    "peak": 5.960464477539063e-08,
+    "changed": 3742243,
+    "first": 119185,
+    "last": 28779455,
+    "rms": 1.7145363479021643e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "2-3": {
+    "peak": 5.960464477539063e-08,
+    "changed": 3537401,
+    "first": 143764,
+    "last": 28777394,
+    "rms": 1.6533949994970123e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "0-4": {
+    "peak": 5.960464477539063e-08,
+    "changed": 2612782,
+    "first": 22913,
+    "last": 28754879,
+    "rms": 1.3771241028601374e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "1-4": {
+    "peak": 5.960464477539063e-08,
+    "changed": 3281410,
+    "first": 22913,
+    "last": 28731327,
+    "rms": 1.6019034370896292e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "2-4": {
+    "peak": 5.960464477539063e-08,
+    "changed": 3121487,
+    "first": 22913,
+    "last": 28779455,
+    "rms": 1.543520375716224e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "3-4": {
+    "peak": 5.960464477539063e-08,
+    "changed": 2735026,
+    "first": 22913,
+    "last": 28779455,
+    "rms": 1.458542994375954e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "0-5": {
+    "peak": 5.960464477539063e-08,
+    "changed": 2573402,
+    "first": 143764,
+    "last": 28774910,
+    "rms": 1.3687377405609693e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "1-5": {
+    "peak": 5.960464477539063e-08,
+    "changed": 3284924,
+    "first": 143764,
+    "last": 28774910,
+    "rms": 1.5997742546180696e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "2-5": {
+    "peak": 5.960464477539063e-08,
+    "changed": 3012359,
+    "first": 119185,
+    "last": 28779455,
+    "rms": 1.5134903860714705e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "3-5": {
+    "peak": 5.960464477539063e-08,
+    "changed": 2704866,
+    "first": 119185,
+    "last": 28779455,
+    "rms": 1.4443583762766398e-09,
+    "maxOnsetDeltaSamples": 0
+  },
+  "4-5": {
+    "peak": 5.960464477539063e-08,
+    "changed": 497770,
+    "first": 22913,
+    "last": 28774910,
+    "rms": 5.956483673956127e-10,
+    "maxOnsetDeltaSamples": 0
+  }
+}

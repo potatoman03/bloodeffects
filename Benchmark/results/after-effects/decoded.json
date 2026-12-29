@@ -1,0 +1,69 @@
+{
+  "codec": "stereo AAC",
+  "sample_rate": 48000,
+  "left": {
+    "sha256": "d3e3bbf499d29d216752edde1e204eafd8de73828f0a56048927885c8c6c2f54",
+    "stream": {
+      "codec_name": "aac",
+      "sample_rate": "48000",
+      "channels": 2,
+      "time_base": "1/48000",
+      "start_time": "0.000000",
+      "duration_ts": 28800000,
+      "duration": "600.000000",
+      "bit_rate": "189361",
+      "nb_frames": "28126"
+    },
+    "compressed": "SHA256=06b932d7fd9906d09354854de9c3a050935e8c70fce33a3c0cc7e3e705917b96",
+    "decoded_samples_per_channel": 28800000,
+    "pcm_f32le": "73f8b53baf9ef242b4abb045aae9b98b5aa27aee477671758e4b944e6bdb2f22"
+  },
+  "right": {
+    "sha256": "2885d97339eeb296675e7ead7dfd2d5669e35838acaad32f192d35661c20b078",
+    "stream": {
+      "codec_name": "aac",
+      "sample_rate": "48000",
+      "channels": 2,
+      "time_base": "1/48000",
+      "start_time": "0.000000",
+      "duration_ts": 28800000,
+      "duration": "600.000000",
+      "bit_rate": "189361",
+      "nb_frames": "28126"
+    },
+    "compressed": "SHA256=06b932d7fd9906d09354854de9c3a050935e8c70fce33a3c0cc7e3e705917b96",
+    "decoded_samples_per_channel": 28800000,
+    "pcm_f32le": "73f8b53baf9ef242b4abb045aae9b98b5aa27aee477671758e4b944e6bdb2f22"
+  },
+  "samples_compared": 28800000,
+  "onsets_compared": 1200,
+  "onset_threshold": 0.025,
+  "abs_onset_diff_samples": [
+    0,
+    0
+  ],
+  "max_peak_error": [
+    0.0,
+    0.0
+  ],
+  "peak_sample": [
+    0,
+    0
+  ],
+  "channels": [
+    {
+      "rms_left_dbfs": -37.15855898518357,
+      "rms_right_dbfs": -37.15855898518357,
+      "correlation": 1.0,
+      "snr_db": null,
+      "difference_rms_dbfs": null
+    },
+    {
+      "rms_left_dbfs": -37.17357698869312,
+      "rms_right_dbfs": -37.17357698869312,
+      "correlation": 1.0,
+      "snr_db": null,
+      "difference_rms_dbfs": null
+    }
+  ]
+}

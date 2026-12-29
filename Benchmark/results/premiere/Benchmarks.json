@@ -1,0 +1,1306 @@
+{
+  "app": "Blood Encoder 0.10.0",
+  "hardware": "Apple M5 Pro, 18 CPU cores, 64 GB, macOS 26.4.1",
+  "adobe": "Premiere Pro and Media Encoder 27.0.1",
+  "timeline": "3840 × 2160 at 30 fps, 600 seconds, 18,000 frames, five reordered two-minute sections, 8-bit Rec.709, H.264 and stereo AAC, 48 kHz. Frame IDs and a pair of audio markers per second.",
+  "pictureScope": "The frame ID audit checks absolute edit order. FFmpeg and the separate Apple decoder compare the entire display sequence, not file hashes. Per-frame errors are sums of squared Y, Cb and Cr sample deltas. Packet order can differ for differing compression structures.",
+  "coldScope": "Same saved edit through Dynamic Link. Each run opened a newly written 1.79 GB source with zero pages resident. Adobe time is launch to process close. Blood time covers launching its helper through final publication.",
+  "editorScope": "Preserved in-editor export compared with Blood reading the identical saved project through a dedicated instance of Media Encoder. Both used an existing 5.72 GB source. Premiere was already open. No cold-cache claim for this group.",
+  "memoryScope": "Peak sampled physical footprint of the export process tree in bytes. Excludes the open editor for Blood jobs and may exclude external services. Totals are not system-wide memory savings.",
+  "repeats": {
+    "test": "4K, 30 fps, 20 seconds of natural imagery, gradients and texture. Three independent stock Adobe encodes and one Automatic export.",
+    "bounds": {
+      "controls": [
+        "natA",
+        "natB",
+        "natC"
+      ],
+      "candidate": "natAutoMenu",
+      "frames": 600,
+      "stable": 548,
+      "matchesAny": 600,
+      "matchesAll": 548,
+      "beyondAny": 0,
+      "beyondAll": 0,
+      "stableChanges": 0
+    },
+    "pairs": [
+      {
+        "a": "natA",
+        "b": "natB",
+        "total": 600,
+        "decodedExact": 548,
+        "meanSSIM": 0.999999553333,
+        "minimumSSIM": 0.999959,
+        "psnr": 92.01304232,
+        "mse": 4.09049747085048e-05,
+        "vclExact": 548,
+        "audioSamplesPerChannel": 960000,
+        "changedSamples": 0
+      },
+      {
+        "a": "natA",
+        "b": "natC",
+        "total": 600,
+        "decodedExact": 548,
+        "meanSSIM": 0.999999553333,
+        "minimumSSIM": 0.999959,
+        "psnr": 92.01304232,
+        "mse": 4.09049747085048e-05,
+        "vclExact": 548,
+        "audioSamplesPerChannel": 960000,
+        "changedSamples": 0
+      },
+      {
+        "a": "natA",
+        "b": "natAutoMenu",
+        "total": 600,
+        "decodedExact": 548,
+        "meanSSIM": 0.999999553333,
+        "minimumSSIM": 0.999959,
+        "psnr": 92.01304232,
+        "mse": 4.09049747085048e-05,
+        "vclExact": 548,
+        "audioSamplesPerChannel": 960000,
+        "changedSamples": 0
+      },
+      {
+        "a": "natB",
+        "b": "natC",
+        "total": 600,
+        "decodedExact": 600,
+        "meanSSIM": 1.0,
+        "minimumSSIM": 1.0,
+        "psnr": null,
+        "mse": 0.0,
+        "vclExact": 600,
+        "audioSamplesPerChannel": 960000,
+        "changedSamples": 0
+      },
+      {
+        "a": "natAutoMenu",
+        "b": "natB",
+        "total": 600,
+        "decodedExact": 600,
+        "meanSSIM": 1.0,
+        "minimumSSIM": 1.0,
+        "psnr": null,
+        "mse": 0.0,
+        "vclExact": 600,
+        "audioSamplesPerChannel": 960000,
+        "changedSamples": 0
+      },
+      {
+        "a": "natAutoMenu",
+        "b": "natC",
+        "total": 600,
+        "decodedExact": 600,
+        "meanSSIM": 1.0,
+        "minimumSSIM": 1.0,
+        "psnr": null,
+        "mse": 0.0,
+        "vclExact": 600,
+        "audioSamplesPerChannel": 960000,
+        "changedSamples": 0
+      }
+    ]
+  },
+  "checks": [
+    {
+      "name": "Motion and Gaussian Blur",
+      "selected": "render",
+      "pictures": {
+        "matchingVCL": 600,
+        "matchingFlags": 600,
+        "matchingTimes": 600,
+        "frames": 600
+      },
+      "aacMatched": 939,
+      "adobePeak": 6059039032,
+      "bloodPeak": 6186981640
+    },
+    {
+      "name": "Cuts from two files",
+      "selected": "match",
+      "pictures": {
+        "matchingVCL": 600,
+        "matchingFlags": 600,
+        "matchingTimes": 600,
+        "frames": 600
+      },
+      "aacMatched": 939,
+      "adobePeak": 6563372256,
+      "bloodPeak": 1505857832
+    },
+    {
+      "name": "Reordered source with B frames",
+      "selected": "match",
+      "pictures": {
+        "matchingVCL": 600,
+        "matchingFlags": 600,
+        "matchingTimes": 600,
+        "frames": 600
+      },
+      "aacMatched": 939,
+      "adobePeak": 3751351576,
+      "bloodPeak": 1579504056
+    },
+    {
+      "name": "Natural imagery, gradients and texture",
+      "selected": "match",
+      "pictures": {
+        "matchingVCL": 600,
+        "matchingFlags": 600,
+        "matchingTimes": 600,
+        "frames": 600
+      },
+      "aacMatched": 939,
+      "adobePeak": 5768272472,
+      "bloodPeak": 1604932048
+    }
+  ],
+  "cold": [
+    {
+      "mode": "stock",
+      "name": "Adobe Media Encoder",
+      "seconds": 277.5782,
+      "peakBytes": 6431906920,
+      "videoBps": 75592477,
+      "sizeBytes": 5693643576,
+      "sha256": "3e999f616300c4d3d93b9f25bc57fb9513fb3091ba662f4ff130837c85e17100",
+      "frameChecks": {
+        "decoded": 18000,
+        "incorrect_frames": 0,
+        "pulse_present_counts": [
+          600,
+          600
+        ],
+        "cut_times_s": [
+          0,
+          120.0,
+          240.0,
+          360.0,
+          480.0
+        ]
+      },
+      "timing": {
+        "samples": 20785,
+        "batch_seconds": 274.089,
+        "from_launch_seconds": 277.5782,
+        "memory_scope": "Dedicated Adobe Media Encoder process plus descendants, sampled every 10 ms. Excludes open editors, other applications and external services. Units in bytes. Shared pages may count twice.",
+        "time_scope": "Batch start through Adobe onEncodeFinished. Process time brackets launch to close separately.",
+        "peakCounters": {
+          "tree_footprint": 6431906920,
+          "tree_rss": 6506086400,
+          "disk_read": 8093884416,
+          "disk_write": 11363221504
+        }
+      },
+      "coldMedia": {
+        "initial": {
+          "bytes": 1792660818,
+          "page_size": 16384,
+          "pages": 109416,
+          "resident_pages": 0
+        },
+        "input_sha256": "da8103122bdefa9cf282ed8e8c176cd6cedfefd52fa7427005924e27245854ca"
+      }
+    },
+    {
+      "mode": "auto",
+      "name": "Automatic",
+      "seconds": 268.18902,
+      "peakBytes": 1412632032,
+      "videoBps": 75592363,
+      "sizeBytes": 5693902391,
+      "sha256": "c38b2d4365903870bc03b9519e98fa06181933dbeb6b82439c9c73a8a08def0b",
+      "frameChecks": {
+        "decoded": 18000,
+        "incorrect_frames": 0,
+        "pulse_present_counts": [
+          600,
+          600
+        ],
+        "cut_times_s": [
+          0,
+          120.0,
+          240.0,
+          360.0,
+          480.0
+        ]
+      },
+      "timing": {
+        "samples": 20174,
+        "batch_seconds": 262.64,
+        "from_launch_seconds": 266.2849,
+        "memory_scope": "Dedicated Adobe Media Encoder process plus descendants, sampled every 10 ms. Excludes open editors, other applications and external services. Units in bytes. Shared pages may count twice.",
+        "time_scope": "Packaged helper, entire wall includes opening project, Adobe start, batch, exit, audio join, verification and publication.",
+        "peakCounters": {
+          "tree_footprint": 1412632032,
+          "tree_rss": 1413480448,
+          "disk_read": 2713391104,
+          "disk_write": 5662011392
+        },
+        "job": {
+          "batchSeconds": 262.64,
+          "launchToCloseSeconds": 266.2849,
+          "assemblySeconds": 0.4184,
+          "frames": 18000,
+          "fps": "30",
+          "requestedMbps": 76,
+          "mode": "auto",
+          "audio": "adobe",
+          "mixCheck": "signal",
+          "audioCheckSeconds": 0.9193,
+          "selectedVideo": "match"
+        }
+      },
+      "coldMedia": {
+        "initial": {
+          "bytes": 1792660818,
+          "page_size": 16384,
+          "pages": 109416,
+          "resident_pages": 0
+        },
+        "input_sha256": "da8103122bdefa9cf282ed8e8c176cd6cedfefd52fa7427005924e27245854ca"
+      },
+      "quality": {
+        "ffmpeg": {
+          "schema": 1,
+          "exact": true,
+          "video": {
+            "width": 3840,
+            "height": 2160,
+            "fpsNumerator": 30,
+            "fpsDenominator": 1,
+            "frames": 18000,
+            "exactFrames": 18000,
+            "samples": 223948800000,
+            "firstChange": -1,
+            "lastChange": -1,
+            "worstSSIMFrame": -1,
+            "largestErrorFrame": -1,
+            "peakFrame": -1,
+            "meanSSIM": 1.0,
+            "minimumSSIM": 1.0,
+            "matchingTags": true,
+            "colorTags": [
+              [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            ],
+            "psnrDB": null,
+            "worstFrameSquaredError": 0,
+            "squaredError": 0,
+            "planes": [
+              {
+                "name": "Y",
+                "changed": 0,
+                "maxDifference": 0,
+                "squaredError": 0
+              },
+              {
+                "name": "Cb",
+                "changed": 0,
+                "maxDifference": 0,
+                "squaredError": 0
+              },
+              {
+                "name": "Cr",
+                "changed": 0,
+                "maxDifference": 0,
+                "squaredError": 0
+              }
+            ]
+          },
+          "audio": {
+            "status": "identical",
+            "tracks": [
+              1,
+              1
+            ],
+            "sampleRate": 48000,
+            "channels": 2,
+            "lengths": [
+              28800000,
+              28800000
+            ],
+            "starts": [
+              0,
+              0
+            ],
+            "comparedPerChannel": 28800000,
+            "changedSamples": 0,
+            "peakDifference": 0,
+            "offsetSamples": 0,
+            "presentationOffsetSamples": 0,
+            "rmsDifference": [
+              0,
+              0
+            ],
+            "correlation": [
+              1,
+              1
+            ],
+            "alignedComparedPerChannel": 28800000,
+            "alignedCorrelation": [
+              1,
+              1
+            ]
+          }
+        },
+        "apple": {
+          "changed": 0,
+          "duration": 600,
+          "exactFrames": 18000,
+          "firstChange": -1,
+          "frames": 18000,
+          "height": 2160,
+          "largestErrorFrame": -1,
+          "matchingPresentationTimes": true,
+          "maxDifference": 0,
+          "method": "AVAssetReader NV12 8-bit video range",
+          "samples": 223948800000,
+          "squaredError": 0,
+          "width": 3840
+        },
+        "appleStereo": {
+          "samplesPerChannel": 28798912,
+          "sha256": [
+            "223a3f1ff91eaf35a1c4d9d55b2184bb014aa9af5dbb8fcb2e4ff3a94a2fa1e9",
+            "e74db46b09ae8f96bb76ddfe7bceeb42aecaa345faf40ee3f26052a42a5dda73"
+          ],
+          "0-1": {
+            "peak": 5.960464477539063e-08,
+            "changed": 1751957,
+            "first": 22913,
+            "last": 28539839,
+            "rms": 1.1619311750499364e-09,
+            "maxOnsetDeltaSamples": 0
+          }
+        },
+        "pictures": {
+          "matchingVCL": 18000,
+          "matchingFlags": 18000,
+          "matchingTimes": 18000,
+          "frames": 18000,
+          "matchingDisplayTimes": 18000,
+          "packetOrderNote": "For matchingVCL, matchingFlags and matchingTimes the two files are compared in packet order. Different B-frame structures change decode order. See matchingDisplayTimes and Apple for display-order checks."
+        },
+        "aac": {
+          "stored": [
+            28126,
+            28126
+          ],
+          "storedEqual": 28126,
+          "digests": [
+            "9eda4e90d08ba9805646b3c8809a0abc899594c83316b2b6f39c6ee59368d8c5",
+            "9eda4e90d08ba9805646b3c8809a0abc899594c83316b2b6f39c6ee59368d8c5"
+          ],
+          "exact": true,
+          "presented": [
+            28125,
+            28125
+          ],
+          "identicalWithTiming": true
+        }
+      },
+      "speedRatio": 1.035009561539842,
+      "peakReduction": 0.7803711947995665
+    },
+    {
+      "mode": "fast",
+      "name": "Fast cuts",
+      "seconds": 52.1721,
+      "peakBytes": 1785697560,
+      "videoBps": 78437320,
+      "sizeBytes": 5907274124,
+      "sha256": "d19c5f426e9eec7b7c0cf4f752a71e78fecb9f4bc6193123836c5c1cf5a4578b",
+      "frameChecks": {
+        "decoded": 18000,
+        "incorrect_frames": 0,
+        "pulse_present_counts": [
+          600,
+          600
+        ],
+        "cut_times_s": [
+          0,
+          120.0,
+          240.0,
+          360.0,
+          480.0
+        ]
+      },
+      "timing": {
+        "samples": 3764,
+        "batch_seconds": 46.171,
+        "from_launch_seconds": 50.5362,
+        "memory_scope": "Dedicated Adobe Media Encoder process plus descendants, sampled every 10 ms. Excludes open editors, other applications and external services. Units in bytes. Shared pages may count twice.",
+        "time_scope": "Packaged helper, entire wall includes opening project, Adobe start, batch, exit, audio join, verification and publication.",
+        "peakCounters": {
+          "tree_footprint": 1785697560,
+          "tree_rss": 2035171328,
+          "disk_read": 2739068928,
+          "disk_write": 5900369920
+        },
+        "job": {
+          "batchSeconds": 46.171,
+          "launchToCloseSeconds": 50.5362,
+          "assemblySeconds": 0.3018,
+          "frames": 18000,
+          "fps": "30",
+          "requestedMbps": 76,
+          "mode": "fast",
+          "audio": "adobe",
+          "mixCheck": "signal",
+          "audioCheckSeconds": 0.9217,
+          "selectedVideo": "fast"
+        }
+      },
+      "coldMedia": {
+        "initial": {
+          "bytes": 1792660818,
+          "page_size": 16384,
+          "pages": 109416,
+          "resident_pages": 0
+        },
+        "input_sha256": "da8103122bdefa9cf282ed8e8c176cd6cedfefd52fa7427005924e27245854ca"
+      },
+      "quality": {
+        "ffmpeg": {
+          "schema": 1,
+          "exact": false,
+          "video": {
+            "width": 3840,
+            "height": 2160,
+            "fpsNumerator": 30,
+            "fpsDenominator": 1,
+            "frames": 18000,
+            "exactFrames": 0,
+            "samples": 223948800000,
+            "firstChange": 0,
+            "lastChange": 17999,
+            "worstSSIMFrame": 30,
+            "largestErrorFrame": 30,
+            "peakFrame": 17,
+            "meanSSIM": 0.996354261833,
+            "minimumSSIM": 0.984852,
+            "matchingTags": true,
+            "colorTags": [
+              [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            ],
+            "psnrDB": 52.62638207,
+            "worstFrameSquaredError": 22659300,
+            "squaredError": 79540971976,
+            "planes": [
+              {
+                "name": "Y",
+                "changed": 46500070071,
+                "maxDifference": 41,
+                "squaredError": 57207342870
+              },
+              {
+                "name": "Cb",
+                "changed": 7923261743,
+                "maxDifference": 28,
+                "squaredError": 10862913970
+              },
+              {
+                "name": "Cr",
+                "changed": 8202122475,
+                "maxDifference": 27,
+                "squaredError": 11470715136
+              }
+            ]
+          },
+          "audio": {
+            "status": "identical",
+            "tracks": [
+              1,
+              1
+            ],
+            "sampleRate": 48000,
+            "channels": 2,
+            "lengths": [
+              28800000,
+              28800000
+            ],
+            "starts": [
+              0,
+              0
+            ],
+            "comparedPerChannel": 28800000,
+            "changedSamples": 0,
+            "peakDifference": 0,
+            "offsetSamples": 0,
+            "presentationOffsetSamples": 0,
+            "rmsDifference": [
+              0,
+              0
+            ],
+            "correlation": [
+              1,
+              1
+            ],
+            "alignedComparedPerChannel": 28800000,
+            "alignedCorrelation": [
+              1,
+              1
+            ]
+          }
+        },
+        "apple": {
+          "changed": 62625454289,
+          "duration": 600,
+          "exactFrames": 0,
+          "firstChange": 0,
+          "frames": 18000,
+          "height": 2160,
+          "largestErrorFrame": 30,
+          "matchingPresentationTimes": true,
+          "maxDifference": 41,
+          "method": "AVAssetReader NV12 8-bit video range",
+          "samples": 223948800000,
+          "squaredError": 79540971976,
+          "width": 3840
+        },
+        "appleStereo": {
+          "samplesPerChannel": 28798912,
+          "sha256": [
+            "20eea9830016858d2804cc6ecc29fda2204037cd3d784bd152cce04f7bc6b056",
+            "33963628c969d6a47a374312e5c16da3cf77ce004d172470399ed7f178c657fa"
+          ],
+          "0-1": {
+            "peak": 5.960464477539063e-08,
+            "changed": 2382818,
+            "first": 71073,
+            "last": 28779455,
+            "rms": 1.3638203530154675e-09,
+            "maxOnsetDeltaSamples": 0
+          }
+        },
+        "pictures": {
+          "matchingVCL": 0,
+          "matchingFlags": 17148,
+          "matchingTimes": 0,
+          "frames": 18000,
+          "matchingDisplayTimes": 18000,
+          "packetOrderNote": "For matchingVCL, matchingFlags and matchingTimes the two files are compared in packet order. Different B-frame structures change decode order. See matchingDisplayTimes and Apple for display-order checks."
+        },
+        "aac": {
+          "stored": [
+            28126,
+            28126
+          ],
+          "storedEqual": 28126,
+          "digests": [
+            "9eda4e90d08ba9805646b3c8809a0abc899594c83316b2b6f39c6ee59368d8c5",
+            "9eda4e90d08ba9805646b3c8809a0abc899594c83316b2b6f39c6ee59368d8c5"
+          ],
+          "exact": true,
+          "presented": [
+            28125,
+            28125
+          ],
+          "identicalWithTiming": true
+        }
+      },
+      "otherColdRun": {
+        "seconds": 51.95432,
+        "peakBytes": 1862358392,
+        "coldMedia": {
+          "initial": {
+            "bytes": 1792660818,
+            "page_size": 16384,
+            "pages": 109416,
+            "resident_pages": 0
+          },
+          "input_sha256": "da8103122bdefa9cf282ed8e8c176cd6cedfefd52fa7427005924e27245854ca"
+        },
+        "matchingPictures": 18000
+      },
+      "speedRatio": 5.320433718405048,
+      "peakReduction": 0.722368874081903
+    }
+  ],
+  "editor": [
+    {
+      "mode": "stock",
+      "name": "Premiere Pro",
+      "seconds": 258.689346075058,
+      "peakBytes": 8364863576,
+      "videoBps": 75587491,
+      "sizeBytes": 5693269540,
+      "sha256": "6ce355a807cddfc39c23cbe0fa5f00ed9e76563826784d8f82dc335c329a3608",
+      "frameChecks": {
+        "decoded": 18000,
+        "incorrect_frames": 0,
+        "pulse_present_counts": [
+          600,
+          600
+        ],
+        "cut_times_s": [
+          0,
+          120.0,
+          240.0,
+          360.0,
+          480.0
+        ]
+      },
+      "timing": {
+        "sourceProjectSHA256": "008f6e12fc3b0e37f0d6e581b320c02561d11dec7e6c515515942cdb37e4054a",
+        "timeScope": "Premiere Pro export in an open editor. No startup charge."
+      }
+    },
+    {
+      "mode": "auto",
+      "name": "Automatic",
+      "seconds": 269.58138,
+      "peakBytes": 1444482600,
+      "videoBps": 75587377,
+      "sizeBytes": 5693528404,
+      "sha256": "a1c95539b6f83c5c32b5ad2b0d3cf06a409f57929f6c2cfced9f1d425b57bb3a",
+      "frameChecks": {
+        "decoded": 18000,
+        "incorrect_frames": 0,
+        "pulse_present_counts": [
+          600,
+          600
+        ],
+        "cut_times_s": [
+          0,
+          120.0,
+          240.0,
+          360.0,
+          480.0
+        ]
+      },
+      "timing": {
+        "samples": 20305,
+        "batch_seconds": 263.164,
+        "from_launch_seconds": 267.9242,
+        "memory_scope": "Dedicated Adobe Media Encoder process plus descendants, sampled every 10 ms. Excludes open editors, other applications and external services. Units in bytes. Shared pages may count twice.",
+        "time_scope": "Packaged helper, entire wall includes opening project, Adobe start, batch, exit, audio join, verification and publication.",
+        "peakCounters": {
+          "tree_footprint": 1444482600,
+          "tree_rss": 1552760832,
+          "disk_read": 7085391872,
+          "disk_write": 5667250176
+        },
+        "job": {
+          "batchSeconds": 263.164,
+          "launchToCloseSeconds": 267.9242,
+          "assemblySeconds": 0.1975,
+          "frames": 18000,
+          "fps": "30",
+          "requestedMbps": 76,
+          "mode": "auto",
+          "audio": "adobe",
+          "mixCheck": "signal",
+          "audioCheckSeconds": 0.9013,
+          "selectedVideo": "match"
+        }
+      },
+      "quality": {
+        "ffmpeg": {
+          "schema": 1,
+          "exact": true,
+          "video": {
+            "width": 3840,
+            "height": 2160,
+            "fpsNumerator": 30,
+            "fpsDenominator": 1,
+            "frames": 18000,
+            "exactFrames": 18000,
+            "samples": 223948800000,
+            "firstChange": -1,
+            "lastChange": -1,
+            "worstSSIMFrame": -1,
+            "largestErrorFrame": -1,
+            "peakFrame": -1,
+            "meanSSIM": 1.0,
+            "minimumSSIM": 1.0,
+            "matchingTags": true,
+            "colorTags": [
+              [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            ],
+            "psnrDB": null,
+            "worstFrameSquaredError": 0,
+            "squaredError": 0,
+            "planes": [
+              {
+                "name": "Y",
+                "changed": 0,
+                "maxDifference": 0,
+                "squaredError": 0
+              },
+              {
+                "name": "Cb",
+                "changed": 0,
+                "maxDifference": 0,
+                "squaredError": 0
+              },
+              {
+                "name": "Cr",
+                "changed": 0,
+                "maxDifference": 0,
+                "squaredError": 0
+              }
+            ]
+          },
+          "audio": {
+            "status": "identical",
+            "tracks": [
+              1,
+              1
+            ],
+            "sampleRate": 48000,
+            "channels": 2,
+            "lengths": [
+              28800000,
+              28800000
+            ],
+            "starts": [
+              0,
+              0
+            ],
+            "comparedPerChannel": 28800000,
+            "changedSamples": 0,
+            "peakDifference": 0,
+            "offsetSamples": 0,
+            "presentationOffsetSamples": 0,
+            "rmsDifference": [
+              0,
+              0
+            ],
+            "correlation": [
+              1,
+              1
+            ],
+            "alignedComparedPerChannel": 28800000,
+            "alignedCorrelation": [
+              1,
+              1
+            ]
+          }
+        },
+        "apple": {
+          "changed": 0,
+          "duration": 600,
+          "exactFrames": 18000,
+          "firstChange": -1,
+          "frames": 18000,
+          "height": 2160,
+          "largestErrorFrame": -1,
+          "matchingPresentationTimes": true,
+          "maxDifference": 0,
+          "method": "AVAssetReader NV12 8-bit video range",
+          "samples": 223948800000,
+          "squaredError": 0,
+          "width": 3840
+        },
+        "appleStereo": {
+          "samplesPerChannel": 28798912,
+          "sha256": [
+            "ee5bc4c93d8fdaa1d3f656139d046ed6a21a31dee62ab7ed2b0d6034ec89d2cc",
+            "e7b6334164e36f6c957ae8b08c287a8514da3a18f540ad183209e95e407602ab"
+          ],
+          "0-1": {
+            "peak": 5.960464477539063e-08,
+            "changed": 1920708,
+            "first": 71059,
+            "last": 28635071,
+            "rms": 1.1965803898792266e-09,
+            "maxOnsetDeltaSamples": 0
+          }
+        },
+        "pictures": {
+          "matchingVCL": 18000,
+          "matchingFlags": 18000,
+          "matchingTimes": 18000,
+          "frames": 18000,
+          "matchingDisplayTimes": 18000,
+          "packetOrderNote": "For matchingVCL, matchingFlags and matchingTimes the two files are compared in packet order. Different B-frame structures change decode order. See matchingDisplayTimes and Apple for display-order checks."
+        },
+        "aac": {
+          "stored": [
+            28126,
+            28126
+          ],
+          "storedEqual": 28126,
+          "digests": [
+            "75006b75797bedc1f1061abdea7f7411ab512a1dc0dee7827a025141d9ce850d",
+            "75006b75797bedc1f1061abdea7f7411ab512a1dc0dee7827a025141d9ce850d"
+          ],
+          "exact": true,
+          "presented": [
+            28125,
+            28125
+          ],
+          "identicalWithTiming": true
+        }
+      },
+      "speedRatio": 0.959596490214042,
+      "peakReduction": 0.8273154622456212
+    },
+    {
+      "mode": "fast",
+      "name": "Fast cuts",
+      "seconds": 52.0948,
+      "peakBytes": 2030081400,
+      "videoBps": 78976957,
+      "sizeBytes": 5947746898,
+      "sha256": "8b8421bb6f3aacef670b516741247b350ec0afac8276c266d03b326908dd68e0",
+      "frameChecks": {
+        "decoded": 18000,
+        "incorrect_frames": 0,
+        "pulse_present_counts": [
+          600,
+          600
+        ],
+        "cut_times_s": [
+          0,
+          120.0,
+          240.0,
+          360.0,
+          480.0
+        ]
+      },
+      "timing": {
+        "samples": 3760,
+        "batch_seconds": 45.58,
+        "from_launch_seconds": 50.1013,
+        "memory_scope": "Dedicated Adobe Media Encoder process plus descendants, sampled every 10 ms. Excludes open editors, other applications and external services. Units in bytes. Shared pages may count twice.",
+        "time_scope": "Packaged helper, entire wall includes opening project, Adobe start, batch, exit, audio join, verification and publication.",
+        "peakCounters": {
+          "tree_footprint": 2030081400,
+          "tree_rss": 2333605888,
+          "disk_read": 6200000512,
+          "disk_write": 5946376192
+        },
+        "job": {
+          "batchSeconds": 45.58,
+          "launchToCloseSeconds": 50.1013,
+          "assemblySeconds": 0.1844,
+          "frames": 18000,
+          "fps": "30",
+          "requestedMbps": 76,
+          "mode": "fast",
+          "audio": "adobe",
+          "mixCheck": "signal",
+          "audioCheckSeconds": 0.8635,
+          "selectedVideo": "fast"
+        }
+      },
+      "quality": {
+        "ffmpeg": {
+          "schema": 1,
+          "exact": false,
+          "video": {
+            "width": 3840,
+            "height": 2160,
+            "fpsNumerator": 30,
+            "fpsDenominator": 1,
+            "frames": 18000,
+            "exactFrames": 0,
+            "samples": 223948800000,
+            "firstChange": 0,
+            "lastChange": 17999,
+            "worstSSIMFrame": 30,
+            "largestErrorFrame": 30,
+            "peakFrame": 17233,
+            "meanSSIM": 0.996077673833,
+            "minimumSSIM": 0.985668,
+            "matchingTags": true,
+            "colorTags": [
+              [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            ],
+            "psnrDB": 52.3220225,
+            "worstFrameSquaredError": 21283759,
+            "squaredError": 85315285823,
+            "planes": [
+              {
+                "name": "Y",
+                "changed": 47271783723,
+                "maxDifference": 43,
+                "squaredError": 60843729062
+              },
+              {
+                "name": "Cb",
+                "changed": 8710725198,
+                "maxDifference": 26,
+                "squaredError": 11922485311
+              },
+              {
+                "name": "Cr",
+                "changed": 8980248520,
+                "maxDifference": 27,
+                "squaredError": 12549071450
+              }
+            ]
+          },
+          "audio": {
+            "status": "identical",
+            "tracks": [
+              1,
+              1
+            ],
+            "sampleRate": 48000,
+            "channels": 2,
+            "lengths": [
+              28800000,
+              28800000
+            ],
+            "starts": [
+              0,
+              0
+            ],
+            "comparedPerChannel": 28800000,
+            "changedSamples": 0,
+            "peakDifference": 0,
+            "offsetSamples": 0,
+            "presentationOffsetSamples": 0,
+            "rmsDifference": [
+              0,
+              0
+            ],
+            "correlation": [
+              1,
+              1
+            ],
+            "alignedComparedPerChannel": 28800000,
+            "alignedCorrelation": [
+              1,
+              1
+            ]
+          }
+        },
+        "apple": {
+          "changed": 64962757441,
+          "duration": 600,
+          "exactFrames": 0,
+          "firstChange": 0,
+          "frames": 18000,
+          "height": 2160,
+          "largestErrorFrame": 30,
+          "matchingPresentationTimes": true,
+          "maxDifference": 43,
+          "method": "AVAssetReader NV12 8-bit video range",
+          "samples": 223948800000,
+          "squaredError": 85315285823,
+          "width": 3840
+        },
+        "appleStereo": {
+          "samplesPerChannel": 28798912,
+          "sha256": [
+            "98342c5afb4d79abeca4b15748063e09312fc6f7ea437f116d97bdbb4bf92f91",
+            "0d432555d18f6532eb2472b46ae42105671053ce4374861b171398e87c04c8fc"
+          ],
+          "0-1": {
+            "peak": 5.960464477539063e-08,
+            "changed": 1370115,
+            "first": 119185,
+            "last": 28779455,
+            "rms": 1.0233349591643306e-09,
+            "maxOnsetDeltaSamples": 0
+          }
+        },
+        "pictures": {
+          "matchingVCL": 0,
+          "matchingFlags": 17148,
+          "matchingTimes": 0,
+          "frames": 18000,
+          "matchingDisplayTimes": 18000,
+          "packetOrderNote": "For matchingVCL, matchingFlags and matchingTimes the two files are compared in packet order. Different B-frame structures change decode order. See matchingDisplayTimes and Apple for display-order checks."
+        },
+        "aac": {
+          "stored": [
+            28126,
+            28126
+          ],
+          "storedEqual": 28126,
+          "digests": [
+            "75006b75797bedc1f1061abdea7f7411ab512a1dc0dee7827a025141d9ce850d",
+            "75006b75797bedc1f1061abdea7f7411ab512a1dc0dee7827a025141d9ce850d"
+          ],
+          "exact": true,
+          "presented": [
+            28125,
+            28125
+          ],
+          "identicalWithTiming": true
+        }
+      },
+      "speedRatio": 4.965742186841259,
+      "peakReduction": 0.7573084866769858
+    },
+    {
+      "mode": "reuse",
+      "name": "Reuse original",
+      "seconds": 26.21332,
+      "peakBytes": 1605291584,
+      "videoBps": 75922882,
+      "sizeBytes": 5718691264,
+      "sha256": "da080959fc181a066116b82fae47263cb8853783bec7ce151a65e96cd009133d",
+      "frameChecks": {
+        "decoded": 18000,
+        "incorrect_frames": 0,
+        "pulse_present_counts": [
+          600,
+          600
+        ],
+        "cut_times_s": [
+          0,
+          120.0,
+          240.0,
+          360.0,
+          480.0
+        ]
+      },
+      "timing": {
+        "samples": 1834,
+        "batch_seconds": 21.001,
+        "from_launch_seconds": 24.4891,
+        "memory_scope": "Dedicated Adobe Media Encoder process plus descendants, sampled every 10 ms. Excludes open editors, other applications and external services. Units in bytes. Shared pages may count twice.",
+        "time_scope": "Packaged helper, entire wall includes opening project, Adobe start, batch, exit, audio join, verification and publication.",
+        "peakCounters": {
+          "tree_footprint": 1605291584,
+          "tree_rss": 1565376512,
+          "disk_read": 5589733376,
+          "disk_write": 5723127808
+        },
+        "job": {
+          "batchSeconds": 21.001,
+          "launchToCloseSeconds": 24.4891,
+          "assemblySeconds": 0.2798,
+          "frames": 18000,
+          "fps": "30",
+          "requestedMbps": 76,
+          "mode": "reuse",
+          "audio": "adobe",
+          "mixCheck": "signal",
+          "audioCheckSeconds": 0.9487,
+          "selectedVideo": "reuse"
+        }
+      },
+      "quality": {
+        "ffmpeg": {
+          "schema": 1,
+          "exact": false,
+          "video": {
+            "width": 3840,
+            "height": 2160,
+            "fpsNumerator": 30,
+            "fpsDenominator": 1,
+            "frames": 18000,
+            "exactFrames": 0,
+            "samples": 223948800000,
+            "firstChange": 0,
+            "lastChange": 17999,
+            "worstSSIMFrame": 0,
+            "largestErrorFrame": 0,
+            "peakFrame": 17233,
+            "meanSSIM": 0.997160964944,
+            "minimumSSIM": 0.983867,
+            "matchingTags": true,
+            "colorTags": [
+              [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            ],
+            "psnrDB": 53.73450085,
+            "worstFrameSquaredError": 23309056,
+            "squaredError": 61628133643,
+            "planes": [
+              {
+                "name": "Y",
+                "changed": 36465248701,
+                "maxDifference": 43,
+                "squaredError": 40188351470
+              },
+              {
+                "name": "Cb",
+                "changed": 7615331471,
+                "maxDifference": 26,
+                "squaredError": 10463377799
+              },
+              {
+                "name": "Cr",
+                "changed": 7815659651,
+                "maxDifference": 27,
+                "squaredError": 10976404374
+              }
+            ]
+          },
+          "audio": {
+            "status": "identical",
+            "tracks": [
+              1,
+              1
+            ],
+            "sampleRate": 48000,
+            "channels": 2,
+            "lengths": [
+              28800000,
+              28800000
+            ],
+            "starts": [
+              0,
+              0
+            ],
+            "comparedPerChannel": 28800000,
+            "changedSamples": 0,
+            "peakDifference": 0,
+            "offsetSamples": 0,
+            "presentationOffsetSamples": 0,
+            "rmsDifference": [
+              0,
+              0
+            ],
+            "correlation": [
+              1,
+              1
+            ],
+            "alignedComparedPerChannel": 28800000,
+            "alignedCorrelation": [
+              1,
+              1
+            ]
+          }
+        },
+        "apple": {
+          "changed": 51896239823,
+          "duration": 600,
+          "exactFrames": 0,
+          "firstChange": 0,
+          "frames": 18000,
+          "height": 2160,
+          "largestErrorFrame": 0,
+          "matchingPresentationTimes": true,
+          "maxDifference": 43,
+          "method": "AVAssetReader NV12 8-bit video range",
+          "samples": 223948800000,
+          "squaredError": 61628133643,
+          "width": 3840
+        },
+        "appleStereo": {
+          "samplesPerChannel": 28798912,
+          "sha256": [
+            "64bc70865507f6d58a00f2db58af6110389f0724db391e5701c8f43f60b9bd94",
+            "e9c85d6957b5ab4cc7cc4e6681f914beabbbf3a789115ab496c62ff8eb0fb4a3"
+          ],
+          "0-1": {
+            "peak": 5.960464477539063e-08,
+            "changed": 1463851,
+            "first": 143760,
+            "last": 28754879,
+            "rms": 1.047143739249409e-09,
+            "maxOnsetDeltaSamples": 0
+          }
+        },
+        "pictures": {
+          "matchingVCL": 0,
+          "matchingFlags": 17416,
+          "matchingTimes": 0,
+          "frames": 18000,
+          "matchingDisplayTimes": 18000,
+          "packetOrderNote": "For matchingVCL, matchingFlags and matchingTimes the two files are compared in packet order. Different B-frame structures change decode order. See matchingDisplayTimes and Apple for display-order checks."
+        },
+        "aac": {
+          "stored": [
+            28126,
+            28126
+          ],
+          "storedEqual": 28126,
+          "digests": [
+            "75006b75797bedc1f1061abdea7f7411ab512a1dc0dee7827a025141d9ce850d",
+            "75006b75797bedc1f1061abdea7f7411ab512a1dc0dee7827a025141d9ce850d"
+          ],
+          "exact": true,
+          "presented": [
+            28125,
+            28125
+          ],
+          "identicalWithTiming": true
+        }
+      },
+      "original": {
+        "source": "master76",
+        "frames": 18000,
+        "identicalVCL": 18000,
+        "identicalTimingAfterEdit": true,
+        "cuts": 5,
+        "startFrames": [
+          3600,
+          0,
+          10800,
+          7200,
+          14400
+        ]
+      },
+      "speedRatio": 9.868621985885724,
+      "peakReduction": 0.8080911219394166
+    }
+  ]
+}

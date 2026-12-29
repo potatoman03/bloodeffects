@@ -1,0 +1,15 @@
+{
+  "changed": 0,
+  "duration": 600,
+  "exactFrames": 18000,
+  "firstChange": -1,
+  "frames": 18000,
+  "height": 2160,
+  "largestErrorFrame": -1,
+  "matchingPresentationTimes": true,
+  "maxDifference": 0,
+  "method": "AVAssetReader NV12 8-bit video range",
+  "samples": 223948800000,
+  "squaredError": 0,
+  "width": 3840
+}

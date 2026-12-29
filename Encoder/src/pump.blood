@@ -1,0 +1,140 @@
+namespace bloodcut
+
+priv fn reject(reason: str) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(reason)
+    false
+}
+
+// Convert video boundaries to the nearest audio sample with integer math.
+priv fn sample_at(frame: i64, info: Info) -> i64 {
+    let n = frame * info.fps_den
+    let seconds = n / info.fps_num
+    let frac = n % info.fps_num
+    seconds * info.sample_rate + (frac * info.sample_rate + info.fps_num / 2) / info.fps_num
+}
+
+// Drain every decoded frame before feeding the next packet. For an open
+// GOP, discard pre-roll. The decoder is flushed at the end of each cut.
+priv fn pictures(c: Cut, base: i64, flush: i32, mut count: i64, mut pts: Vec<i64>) -> bool needs { Media, std.sys.Stdio } {
+    if Media.send(flush) < 0 { return false }
+    while true {
+        let state = Media.picture(mut pts)
+        if state < 0 { return false }
+        if state == 0 { break }
+        let frame = pts[0]
+        if frame < c.first || frame >= c.end { continue }
+        if frame != c.first + count { return reject("Decoded video has a missing or duplicate frame.") }
+        if Media.encode(base + count, c.effect) < 0 { return false }
+        count += 1
+    }
+    true
+}
+
+priv fn audio_transform(clips: Vec<Cut>, info: Info) -> bool {
+    if info.sample_rate == 0 { return false }
+    if info.pcm != 0 { return true }
+    if clips.len() == 1 && clips[0].first == 0 && clips[0].end == info.frames { return false }
+    for c in clips {
+        if sample_at(c.first, info) % 1024 != 0 || sample_at(c.end, info) % 1024 != 0 { return true }
+    }
+    false
+}
+
+priv fn transfer(c: Cut, base: i64, info: Info, mode: i32, recode: bool) -> bool needs { Media, std.sys.Stdio } {
+    let packet = Sample {}
+    let pts = Vec.filled<i64>(1, 0)
+    let audio_start = sample_at(c.first, info)
+    let audio_end = if recode { sample_at(base + c.end - c.first, info) - sample_at(base, info) + audio_start } else { sample_at(c.end, info) }
+    let audio_shift = sample_at(base, info) - audio_start
+    let audio_cursor = audio_start
+    let video_count: i64 = 0
+    let done_video = false
+    let done_audio = info.sample_rate == 0
+    let span = c.end - c.first
+    let whole = c.first == 0 && c.end == info.frames
+    while !done_video || !done_audio {
+        let state = Media.next(mut packet)
+        if state < 0 { return false }
+        if state == 0 { break }
+        if packet.stream == 2 {
+            if recode {
+                if packet.pts < audio_end {
+                    if Media.audio(audio_start, audio_end) < 0 { return false }
+                    if packet.pts + packet.duration >= audio_end { done_audio = true }
+                } else { done_audio = true }
+                continue
+            }
+            if packet.pts < audio_start {
+                if base == 0 && packet.pts + packet.duration == audio_start {
+                    if Media.copy(audio_shift) < 0 { return false }
+                }
+                continue
+            }
+            if packet.pts >= audio_end {
+                done_audio = true
+                continue
+            }
+            if packet.pts != audio_cursor || packet.duration <= 0 {
+                return reject("Audio does not start on an AAC packet boundary or has a gap.")
+            }
+            audio_cursor += packet.duration
+            if audio_cursor > audio_end && !whole {
+                return reject("Audio cut crosses an AAC packet. Choose an aligned cut.")
+            }
+            if Media.copy(audio_shift) < 0 { return false }
+            if audio_cursor >= audio_end { done_audio = true }
+        } else if !done_video {
+            if mode == 4 {
+                // A future reference may arrive before the last B-picture of
+                // the cut. Send it to the decoder but give it no output time.
+                if packet.dts >= c.end || (packet.sync != 0 && packet.pts >= c.end) {
+                    done_video = true
+                    continue
+                }
+                let include = packet.pts >= c.first && packet.pts < c.end
+                let frame: i64 = if include { base + packet.pts - c.first } else { -1 }
+                if Media.batch(packet.pts, frame, c.effect, packet.sync) < 0 { return false }
+                if include { video_count += 1 }
+                if video_count == span { done_video = true }
+            } else if mode == 0 {
+                if packet.pts < c.first {
+                    if video_count != 0 { return reject("Open GOP crosses the cut.") }
+                    continue
+                }
+                if packet.pts >= c.end {
+                    if video_count != span { return reject("End cut crosses reordered frames.") }
+                    done_video = true
+                    continue
+                }
+                if video_count == 0 && (packet.sync == 0 || packet.pts != c.first) {
+                    return reject("Cut needs an IDR at the start. Use h264 or hevc for off-keyframe edits.")
+                }
+                if !whole && video_count > 0 && packet.dts >= c.end { return reject("Invalid decode boundary.") }
+                if Media.copy(base - c.first) < 0 { return false }
+                video_count += 1
+                if video_count == span { done_video = true }
+            } else {
+                if packet.dts >= c.end || (packet.pts >= c.end && packet.sync != 0) {
+                    done_video = true
+                } else if !pictures(c, base, 0, mut video_count, mut pts) { return false }
+            }
+        }
+    }
+    if mode == 4 {
+        // Close the last partial group before a seek or a different clip.
+        if Media.seal() < 0 { return false }
+    } else if mode != 0 && !pictures(c, base, 1, mut video_count, mut pts) { return false }
+    if video_count != span {
+        return reject("Expected $span frames, got $video_count. Output discarded.")
+    }
+    if !recode && info.sample_rate != 0 && audio_cursor < audio_end {
+        return reject("Audio track ends early. Output discarded.")
+    }
+    true
+}
+
+test "audio boundaries" {
+    let info = Info { fps_num: 30, fps_den: 1, sample_rate: 48000 }
+    assert sample_at(3600, info) == 5760000
+    assert sample_at(18000, info) == 28800000
+}

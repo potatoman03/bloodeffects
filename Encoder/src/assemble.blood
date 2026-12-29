@@ -1,0 +1,93 @@
+namespace bloodcut
+
+@derive(Copy)
+priv struct Piece {
+    source: u64
+    frames: i64
+    cut: Cut
+}
+
+// A sequence can span separate files from the same camera or export profile.
+// Build a compact frame schedule. No media samples are kept in this list.
+priv fn assemble(args: Vec<str>) -> u8 needs { Media, std.sys.Stdio } {
+    let host = args[0] == "--premiere-chain"
+    if args.len() < 8 || args.len() % 2 != 0 || args.len() > 20004 { return usage() }
+    // The exporter owns the destination and the sequence audio mix. Only
+    // accept the native profiles, using the worker's private video pipe.
+    if host {
+        if args.len() > 516 || args[2] != "-" ||
+           (args[1] != "h264+pr320" && args[1] != "h264+parallel192") { return usage() }
+    } else if !args[2].ends_with(".mp4") { return usage() }
+    let presets = args[1].split("+")
+    if presets.is_empty() || presets.len() > 2 { return usage() }
+    let mode: i32 = match presets[0] {
+        "cut" => 0,
+        "h264" => 1,
+        "hevc" => 2,
+        "smart" => 3,
+        _ => return usage(),
+    }
+    let quality: i32 = if presets.len() == 1 { 0 } else { video_profile(mode,presets[1]) }
+    if quality < 0 { return usage() }
+    let rate = std.num.parse_i64(args[3]) ?? -1
+    if mode != 0 && (rate < 1 || rate > 500) { return usage() }
+    let steps = Vec.new<Piece>()
+    let asset = Info {}
+    let expected: i64 = 0
+    let recode: i32 = 0
+    let i: u64 = 4
+    while i < args.len() {
+        if Media.chain(args[i], mut asset) < 0 { return 1 }
+        if asset.pcm != 0 { recode = 1 }
+        let ranges = try { plan(args[i + 1], asset.frames)? } catch {
+            BadPlan {} => return abort("Invalid source ranges."),
+        }
+        let spans = schedule(ranges, mode == 3)
+        for c in spans {
+            if (mode == 0 || host) && c.effect != 0 { return abort("Effects require rendering.") }
+            if steps.len() >= 20000 { return abort("Too many clip segments.") }
+            if asset.sample_rate > 0 && (sample_at(c.first, asset) % 1024 != 0 ||
+                    sample_at(c.end, asset) % 1024 != 0 ||
+                    sample_at(expected, asset) % 1024 != 0) { recode = 1 }
+            steps.push(Piece { source: i, frames: asset.frames, cut: c })
+            expected += c.end - c.first
+            if expected > 100000000 { return abort("Timeline exceeds 100 million frames.") }
+        }
+        i += 2
+    }
+    if Media.chain(args[4], mut asset) < 0 { return 1 }
+    let mbps: i32 = if mode == 0 { 0 } else { rate.to_i32() }
+    if host {
+        asset.sample_rate = 0
+        recode = 0
+    } else if quality >= 3 && asset.sample_rate > 0 { recode = delivery_audio(quality) }
+    if uses_parallel(quality) && !configure_parallel(asset,rate,expected) { return 1 }
+    if host {
+        if Media.bridge(mbps,expected,quality) < 0 { return 1 }
+    } else if Media.start(args[2], mode, mbps, quality, recode, expected) < 0 { return 1 }
+    let active: u64 = 4
+    let written: i64 = 0
+    for step in steps {
+        let c = step.cut
+        if active != step.source {
+            if mode == 3 && Media.segment(0) < 0 { return 1 }
+            if Media.chain(args[step.source], mut asset) < 0 { return 1 }
+            if host { asset.sample_rate = 0 }
+            active = step.source
+        }
+        if asset.frames != step.frames { return abort("Source changed after inspection.") }
+        let pass: i32 = if mode == 3 {
+            let render: i32 = if c.render { 1 } else { 0 }
+            if Media.segment(render) < 0 { return 1 }
+            render
+        } else if uses_parallel(quality) { 4 } else { mode }
+        if written > 0 || c.first != 0 {
+            if Media.seek(c.first) < 0 { return 1 }
+        }
+        if !transfer(c, written, asset, pass, recode != 0) { return 1 }
+        written += c.end - c.first
+    }
+    if Media.finish(written) < 0 { return 1 }
+    std.sys.Stdio.eprintln("Completed $written frames in ${steps.len()} span(s) from multiple files.")
+    0
+}

@@ -1,0 +1,52 @@
+namespace bloodcut
+
+// Shared by single-file and multi-file exports. The two match presets
+// choose the same audio targets as their corresponding parallel presets.
+// They have their own video path and never use temporal partitioning.
+priv fn video_profile(mode: i32, name: str) -> i32 {
+    if mode != 1 && mode != 2 { return -1 }
+    if name == "quality" { return 1 }
+    if name == "cbr" { return 2 }
+    if mode != 1 { return -1 }
+    match name {
+        "main192" => 3,
+        "main320" => 4,
+        "cpu192" => 5,
+        "cpu320" => 6,
+        "parallel192" => 7,
+        "parallel320" => 8,
+        "ae192" => 9,
+        "pr320" => 10,
+        // Private interface to blood-sound. It supplies an independent
+        // stereo AAC track prepared from this edit list on stdin.
+        "ae-sound-fd" => 11,
+        "pr-sound-fd" => 12,
+        _ => -1,
+    }
+}
+
+priv fn uses_parallel(profile: i32) -> bool {
+    profile == 7 || profile == 8
+}
+
+priv fn delivery_audio(profile: i32) -> i32 {
+    if profile == 3 || profile == 5 || profile == 7 || profile == 9 || profile == 11 { 3 }
+    else if profile == 4 || profile == 6 || profile == 8 || profile == 10 || profile == 12 { 4 }
+    else { 0 }
+}
+
+test "matching changes the picture pipeline and keeps the delivery AAC rate" {
+    let ae = video_profile(1,"ae192")
+    let pr = video_profile(1,"pr320")
+    assert ae == 9 && pr == 10
+    assert delivery_audio(video_profile(1,"ae-sound-fd")) == 3
+    assert delivery_audio(video_profile(1,"pr-sound-fd")) == 4
+    assert video_profile(2,"pr-sound-fd") == -1
+    assert !uses_parallel(ae) && !uses_parallel(pr)
+    assert uses_parallel(video_profile(1,"parallel320"))
+    assert delivery_audio(ae) == 3 && delivery_audio(pr) == 4
+    assert delivery_audio(7) == 3 && delivery_audio(6) == 4
+    assert video_profile(2,"pr320") == -1
+    assert video_profile(0,"ae192") == -1
+    assert video_profile(1,"foo") == -1
+}
